@@ -1,0 +1,9 @@
+{
+  "host": "127.0.0.1",
+  "port": 8765,
+  "model": "large-v3-turbo",
+  "device": "auto",
+  "compute_type": "auto",
+  "beam_size": 5,
+  "trad": true
+}

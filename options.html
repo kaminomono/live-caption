@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>直播即時字幕 設定</title>
+<style>
+  body { margin: 0; font: 14px "Microsoft JhengHei", sans-serif; background: #1b1b1b; color: #eee; }
+  nav { display: flex; gap: 2px; padding: 10px 20px 0; background: #111; border-bottom: 1px solid #333; position: sticky; top: 0; z-index: 5; }
+  nav h1 { font-size: 16px; margin: 0 24px 0 0; padding: 6px 0; }
+  nav button { background: none; color: #aaa; border: 0; border-bottom: 2px solid transparent; padding: 8px 16px; font-size: 14px; cursor: pointer; border-radius: 0; }
+  nav button.on { color: #fff; border-bottom-color: #42a5f5; }
+  .page { display: none; padding: 0 20px 40px; } .page.on { display: block; }
+  #general { max-width: 780px; margin: 0 auto; }
+  h2 { font-size: 16px; border-bottom: 1px solid #444; padding-bottom: 4px; margin-top: 26px; }
+  .row { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+  .row > label:first-child { flex: 0 0 150px; color: #bbb; }
+  input[type=text], input[type=number], select, textarea { background: #2a2a2a; color: #eee; border: 1px solid #555; border-radius: 3px; padding: 4px 6px; font: inherit; }
+  input[type=text] { flex: 1; } textarea { flex: 1; height: 80px; }
+  input[type=number] { width: 80px; }
+  button { padding: 5px 10px; border: 0; border-radius: 3px; background: #1565c0; color: #fff; cursor: pointer; font: inherit; }
+  button.gray { background: #424242; } button.red { background: #b71c1c; }
+  button:disabled { opacity: .5; cursor: default; }
+  .hint { color: #888; font-size: 12px; margin: 2px 0 6px 160px; }
+  .msg { font-size: 12px; color: #9ccc65; } .msg.bad { color: #ef5350; }
+  .eng, .prov { display: none; } .eng.on, .prov.on { display: block; }
+  #saved { position: fixed; top: 10px; right: 16px; background: #2e7d32; padding: 4px 10px; border-radius: 3px; opacity: 0; transition: opacity .3s; z-index: 9; }
+
+  /* 修正字典 */
+  #dicts { display: none; height: calc(100vh - 48px); padding: 0; }
+  #dicts.on { display: flex; }
+  #dside { flex: 0 0 240px; border-right: 1px solid #333; display: flex; flex-direction: column; }
+  #dside .tools { padding: 8px; display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #333; }
+  #dlist { flex: 1; overflow-y: auto; }
+  #dlist div { padding: 8px 10px; cursor: pointer; border-bottom: 1px solid #262626; }
+  #dlist div:hover { background: #242424; } #dlist div.on { background: #0d47a1; }
+  #dlist small { display: block; color: #888; font-size: 11px; }
+  #dmain { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #dbar { padding: 8px 12px; display: flex; gap: 8px; align-items: center; border-bottom: 1px solid #333; flex-wrap: wrap; }
+  #dname { font-weight: bold; font-size: 15px; margin-right: 8px; }
+  #dirty { color: #ffb74d; font-size: 12px; }
+  .seg button { background: #333; border-radius: 0; } .seg button.on { background: #1565c0; }
+  .seg button:first-child { border-radius: 3px 0 0 3px; } .seg button:last-child { border-radius: 0 3px 3px 0; }
+  #dbody { flex: 1; overflow: auto; padding: 8px 12px; }
+  #dtext { width: 100%; height: 100%; box-sizing: border-box; font: 13px Consolas, "MS Gothic", monospace; resize: none; }
+  table { border-collapse: collapse; width: 100%; }
+  th { text-align: left; color: #aaa; font-weight: normal; font-size: 12px; padding: 4px; position: sticky; top: -8px; background: #1b1b1b; }
+  td { padding: 2px 4px; vertical-align: top; }
+  td input[type=text] { width: 100%; box-sizing: border-box; }
+  td.n { color: #666; font-size: 11px; text-align: right; padding-top: 7px; width: 28px; }
+  td.chk { text-align: center; padding-top: 6px; }
+  tr.bad td input, tr.bad td select { border-color: #e53935; }
+  .warn { font-size: 11px; color: #ffb74d; } .err { font-size: 11px; color: #ef5350; }
+  #dstatus { padding: 6px 12px; border-top: 1px solid #333; font-size: 12px; min-height: 18px; }
+  #dempty { color: #777; padding: 40px; text-align: center; }
+  #offline { display: none; margin: 16px; padding: 10px 14px; background: #4e342e; border-radius: 4px; }
+</style></head>
+<body>
+<nav>
+  <h1>🎙 直播即時字幕</h1>
+  <button data-page="general" class="on">一般設定</button>
+  <button data-page="dicts">修正字典</button>
+</nav>
+<div id="saved">已儲存</div>
+
+<!-- ==================== 一般設定 ==================== -->
+<div class="page on" id="general">
+<h2>字幕服務</h2>
+<div class="row"><label>服務狀態</label><span id="srvState" class="msg">檢查中…</span></div>
+<div class="row"><label></label>
+  <button id="srvStart">啟動服務</button>
+  <button id="srvStop" class="gray">關閉服務</button>
+  <button id="srvLog" class="gray">開啟記錄檔</button>
+  <button id="srvFolder" class="gray">開啟服務資料夾</button>
+</div>
+<div class="row"><label>自動啟動服務</label><input type="checkbox" id="autoStart"><span class="hint" style="margin:0">開始字幕時自動在背景啟動(需先執行一次 server\安裝服務啟動器.bat)</span></div>
+<div class="row"><label>閒置自動關閉 (分鐘)</label><input type="number" id="idleMin" min="0" max="240" step="1"><span class="hint" style="margin:0">停止字幕且沒有任何連線多久後關閉,釋放 VRAM;0 = 不關閉</span></div>
+<div class="row"><label>顯示服務視窗</label><input type="checkbox" id="showConsole"><span class="hint" style="margin:0">除錯用:自動啟動時顯示主控台視窗(否則輸出寫到 server.log)</span></div>
+<div class="row"><label>服務位址</label><input type="text" id="serverUrl"></div>
+
+<h2>轉錄</h2>
+<div class="row"><label>模型</label><select id="model"></select></div>
+<div class="row" id="haasRow"><label>Haas 自訂詞彙</label><input type="checkbox" id="haasKeywords"><span class="hint" style="margin:0">把修正字典的熱詞交給 Haas-JA 優先辨識(人名、梗)</span></div>
+<div class="hint">日文直播推薦:<b>haas-ja</b>(最快最準,需在安裝檔選擇安裝 Haas-JA)或 <b>kotoba-whisper-v2.0</b>(日文特化,免另外安裝);
+  兩者都只限日文,語言不是日文時自動改用 large-v3-turbo。</div>
+<div class="row"><label>運算精度</label><select id="computeType">
+  <option value="auto">自動(GPU float16 / CPU int8)</option>
+  <option value="float16">float16(GPU,最準)</option>
+  <option value="int8_float16">int8_float16(GPU,省約 40% VRAM)</option>
+  <option value="int8">int8(CPU 或 VRAM 很小)</option></select></div>
+<div class="hint">依 VRAM 建議(Whisper 單獨使用量;同時跑本機翻譯模型要再加上模型大小):<br>
+  ‧ 沒有 GPU:small(快)/ large-v3-turbo(準,每句多 1~3 秒),int8;會自動關閉暫定文字<br>
+  ‧ 2~4GB:small(float16)或 large-v3-turbo(int8_float16)<br>
+  ‧ 6~8GB:large-v3-turbo(float16);要同時跑 7B 翻譯模型時改 int8_float16<br>
+  ‧ 10~12GB:large-v3-turbo(float16)+ 7B Q4 翻譯模型,或單跑 large-v3<br>
+  ‧ 16GB 以上:large-v3(float16)+ 7B~14B 翻譯模型<br>
+  未下載的模型首次使用會自動下載;變更模型或精度後重新開始字幕才會生效。</div>
+<div class="row"><label>語言</label><select id="language">
+  <option value="ja">日文 ja</option><option value="auto">自動偵測</option><option value="zh">中文 zh</option>
+  <option value="en">英文 en</option><option value="ko">韓文 ko</option><option value="yue">粵語 yue</option>
+  <option value="es">西班牙文 es</option><option value="fr">法文 fr</option><option value="de">德文 de</option>
+  <option value="ru">俄文 ru</option><option value="th">泰文 th</option><option value="vi">越南文 vi</option><option value="id">印尼文 id</option>
+</select></div>
+<div class="hint">直播多半固定語言,指定語言比自動偵測穩定(自動偵測每句都要判斷,短句容易判錯)。</div>
+<div class="row"><label>修正字典</label><select id="dict"><option value="">(不使用)</option></select><button class="gray" id="toDicts">編輯字典</button></div>
+<div class="hint">與 FWhisperGUI 共用(%LOCALAPPDATA%\FWhisperGUI\dicts),任一邊編輯後下一句就會生效。</div>
+<div class="row"><label>暫定文字</label><input type="checkbox" id="partial"><span class="hint" style="margin:0">說話中先顯示暫定字幕:已確定的開頭為白色、還在變動的部分為灰色</span></div>
+<div class="row"><label>暫定文字預覽翻譯</label><select id="previewTranslate">
+  <option value="auto">自動(Google / 本機模型用原引擎;API、DeepL 改用 Google 免費)</option>
+  <option value="google">一律用 Google</option>
+  <option value="off">關閉</option></select></div>
+<div class="hint">已確定的部分停頓 0.25 秒後先翻譯,說完後由正式翻譯取代。本機模型會多佔一點 GPU。</div>
+<div class="row"><label>參考前一句</label><input type="checkbox" id="context"><span class="hint" style="margin:0">句子較連貫,但較容易重複幻覺</span></div>
+<div class="row"><label>斷句停頓 (ms)</label><input type="number" id="silenceMs" min="200" max="2000" step="50"></div>
+<div class="hint">停頓超過此長度視為一句結束。越短出字越快,但句子越零碎。</div>
+<div class="row"><label>單句上限 (秒)</label><input type="number" id="maxSec" min="4" max="30" step="1"></div>
+<div class="row"><label>VAD 門檻</label><input type="number" id="vadThreshold" min="0.1" max="0.9" step="0.05"></div>
+<div class="hint">背景音樂大時調高(0.6~0.7)可減少誤判;歌回想抓歌詞可調低。</div>
+
+<h2>YouTube 影片字幕模式</h2>
+<div class="row"><label>有字幕就只翻譯字幕</label><input type="checkbox" id="ccMode"><span class="hint" style="margin:0">影片與直播存檔有字幕時,直接翻譯字幕(人工字幕優先,沒有才用自動字幕),不聽音訊也不用 Whisper</span></div>
+<div class="row"><label>隱藏 YouTube 原本字幕</label><input type="checkbox" id="ccHideNative"></div>
+<div class="hint">字幕會從播放位置往後先翻好,依影片時間同步顯示,拖動進度條也會跟著翻譯新位置。<br>
+  直播進行中不適用(YouTube 直播自動字幕只支援英文),沒有字幕的影片自動改用音訊辨識。</div>
+
+<h2>翻譯</h2>
+<div class="row"><label>啟用翻譯</label><input type="checkbox" id="translate"></div>
+<div class="row"><label>翻譯引擎</label><select id="engine">
+  <option value="google">Google 翻譯(免費、免設定)</option>
+  <option value="llama">本機 llama-server</option>
+  <option value="api">雲端 AI API(OpenAI 相容 / Claude / Gemini)</option>
+  <option value="deepl">DeepL API</option></select></div>
+<div class="row"><label>目標語言</label><select id="targetLang">
+  <option value="zh-TW">繁體中文</option><option value="zh-CN">簡體中文</option><option value="ja">日文</option>
+  <option value="en">英文</option><option value="ko">韓文</option></select></div>
+<div class="row"><label>同語言不翻譯</label><input type="checkbox" id="skipSameLang"></div>
+<div class="row"><label>常用短句直接對照</label><input type="checkbox" id="shortPhrases"><span class="hint" style="margin:0">日→繁中時「おはよう」「お疲れ様です」等短句直接顯示,不經翻譯(0 延遲)</span></div>
+<div class="row"><label>簡轉繁後處理</label><input type="checkbox" id="s2tPost"><span class="hint" style="margin:0">目標為繁中時,把本機模型 / API / DeepL 的結果再經 OpenCC 轉成繁體與台灣用語(需字幕服務在執行)</span></div>
+
+<div class="eng" data-eng="llama">
+<div class="row"><label>llama-server 位址</label><input type="text" id="llamaUrl"><button id="llamaModels">取得模型清單</button></div>
+<div class="row"><label>llama 模型</label><select id="llamaModel"><option value="">(由伺服器決定)</option></select></div>
+<div class="hint">router 模式必須指定模型。VRAM 與 Whisper 共用,建議依「轉錄 → 模型」的 VRAM 建議搭配。</div>
+<div class="row"><label>自動啟動本地 AI</label><input type="checkbox" id="llamaAutoStart"></div>
+<div class="row"><label>啟動指令</label><input type="text" id="llamaCmd" placeholder="E:\llama.cpp\啟動.bat"></div>
+<div class="row"><label>等待載入(秒)</label><input type="number" id="llamaWaitSec" min="10" max="900"></div>
+<div class="row"><label></label><button id="llamaStartBtn">立即啟動</button><button id="llamaStopBtn">關閉</button><span id="llamaMsg" class="msg"></span></div>
+<div class="hint">勾選後,開始字幕且翻譯引擎是本機 llama-server 時,若上面的位址沒有回應就執行啟動指令(視窗最小化)。
+可填 bat、ps1 或 llama-server.exe 加參數;bat 必須能不按任何鍵就啟動完成。
+只有由擴充功能啟動的會在停止字幕「閒置自動關閉」分鐘後關閉,你自己開的不會被關;設為 0 則不自動關閉。</div>
+<div class="row"><label>提示詞預設</label><select id="llamaPreset">
+  <option value="generic">通用模型(Qwen、Gemma 等)</option>
+  <option value="hymt">騰訊 HY-MT 翻譯模型</option>
+  <option value="sakura">Sakura-GalTransl(日→中)</option>
+  <option value="plamo">PLaMo 3 Translate</option>
+  <option value="correct">校正+翻譯(通用模型,修正 Whisper 錯字)</option>
+</select></div>
+<div class="hint" id="presetHint"></div>
+</div>
+
+<div class="eng" data-eng="api">
+<div class="row"><label>API 類型</label><select id="apiProvider">
+  <option value="openai">OpenAI 相容(OpenAI、DeepSeek、Groq、OpenRouter…)</option>
+  <option value="claude">Anthropic Claude</option>
+  <option value="gemini">Google Gemini(原生)</option></select></div>
+<div class="prov" data-prov="openai">
+  <div class="row"><label>服務</label><select id="apiService">
+    <option value="">(自訂網址)</option>
+    <option value="https://api.openai.com/v1">OpenAI</option>
+    <option value="https://api.deepseek.com/v1">DeepSeek</option>
+    <option value="https://api.groq.com/openai/v1">Groq</option>
+    <option value="https://openrouter.ai/api/v1">OpenRouter</option>
+    <option value="https://generativelanguage.googleapis.com/v1beta/openai">Gemini(OpenAI 相容端點)</option>
+    <option value="http://127.0.0.1:1234/v1">LM Studio(本機)</option>
+    <option value="http://127.0.0.1:11434/v1">Ollama(本機)</option></select></div>
+  <div class="row"><label>API 網址</label><input type="text" id="apiBase"></div>
+  <div class="row"><label>API Key</label><input type="password" id="apiKeyOpenai" autocomplete="off"></div>
+  <div class="row"><label>模型</label><input type="text" id="apiModelOpenai" list="apiModelList" placeholder="例:按右側按鈕取得清單"><button class="gray apiList">取得模型清單</button></div>
+</div>
+<div class="prov" data-prov="claude">
+  <div class="row"><label>API Key</label><input type="password" id="apiKeyClaude" autocomplete="off"></div>
+  <div class="row"><label>模型</label><input type="text" id="apiModelClaude" list="apiModelList"><button class="gray apiList">取得模型清單</button></div>
+  <div class="hint">字幕翻譯建議用 Haiku(快、便宜)。</div>
+</div>
+<div class="prov" data-prov="gemini">
+  <div class="row"><label>API Key</label><input type="password" id="apiKeyGemini" autocomplete="off"></div>
+  <div class="row"><label>模型</label><input type="text" id="apiModelGemini" list="apiModelList"><button class="gray apiList">取得模型清單</button></div>
+  <div class="hint">建議用 Flash / Flash-Lite 系列;已自動關閉思考以降低延遲(模型不支援時自動略過)。</div>
+</div>
+<datalist id="apiModelList"></datalist>
+<div class="row"><label>提示詞預設</label><select id="apiPreset">
+  <option value="generic">翻譯</option>
+  <option value="correct">校正+翻譯(修正 Whisper 錯字)</option></select></div>
+<div class="hint">⚠ 直播的辨識文字會傳送到該服務,並依用量計費。API Key 只存在這台電腦的瀏覽器(不同步)。</div>
+</div>
+
+<div class="eng" data-eng="deepl">
+<div class="row"><label>DeepL API Key</label><input type="password" id="deeplKey" autocomplete="off"></div>
+<div class="hint">免費版金鑰(結尾 :fx)每月 50 萬字元,會自動使用免費版網址。前文會當成參考(不翻譯、不計費);術語表與校正模式不適用 DeepL。</div>
+</div>
+
+<div class="eng" data-eng="llama api deepl">
+<div class="row"><label>上下文句數</label><input type="number" id="llamaContext" min="0" max="10"></div>
+<div class="row"><label>失敗改用 Google</label><input type="checkbox" id="llamaFallback"></div>
+</div>
+<div class="eng" data-eng="llama api">
+<div class="row"><label>內建直播用語</label><input type="checkbox" id="builtinGlossary"><span class="hint" style="margin:0">日→繁中時帶入內建的直播 / 遊戲用語(アーカイブ=直播存檔、切り抜き=精華剪輯…),你的術語表優先</span></div>
+<div class="row"><label>使用翻譯術語表</label><input type="checkbox" id="useGlossary"><span class="hint" style="margin:0">把目前字典的「翻譯術語表」與熱詞帶進翻譯(在「修正字典」分頁編輯)</span></div>
+<div class="row" id="promptRow"><label>系統提示詞</label><textarea id="llamaPrompt"></textarea></div>
+</div>
+<div class="row"><label>測試翻譯</label><input type="text" id="testText" value="今日も配信に来てくれてありがとう！"><button id="test">測試</button></div>
+<div class="row"><label></label><span id="testMsg" class="msg"></span></div>
+
+<h2>聊天室 / 留言翻譯(YouTube、TwitCasting、Twitch)</h2>
+<div class="row"><label>直播聊天室翻譯</label><input type="checkbox" id="chatTr"><span class="hint" style="margin:0">總開關;開啟後每個分頁還要各自開啟(預設關閉)</span></div>
+<div class="hint">分頁開關:聊天室標題列(Twitch 在「實況聊天室」標題後面 /「影片留言」標題右側、TwitCasting 在留言列表上方)的「譯 開 / 譯 關」,或工具列選單的「此分頁」。
+同時翻譯很多分頁會占用大量翻譯資源,只開正在看的分頁即可;分頁開關在重新整理後保留,關閉瀏覽器後清空。</div>
+<div class="row"><label>翻譯方式</label><select id="chatMode">
+  <option value="auto">全部自動翻譯</option>
+  <option value="button">每則旁邊加「譯」按鈕,點了才翻</option>
+</select></div>
+<div class="row"><label>翻譯引擎</label><select id="chatEngine">
+  <option value="same">跟字幕相同</option>
+  <option value="google">Google 翻譯</option>
+  <option value="llama">本機 llama-server</option>
+  <option value="api">雲端 AI API</option>
+  <option value="deepl">DeepL</option>
+</select></div>
+<div class="row"><label>每秒最多</label><input type="number" id="chatRate" min="0.2" max="10" step="0.5"><span class="hint" style="margin:0">則(自動模式);積超過 30 則時丟掉較舊的,只翻最新的</span></div>
+<div class="hint" id="chatGoogleHint" style="display:none;color:#e0a000">⚠ Google 翻譯使用的是免費端點,沒有正式額度,短時間請求太多會被暫時封鎖(HTTP 429),
+連字幕翻譯也會一起失敗。保護措施:所有 Google 請求至少間隔 0.3 秒;聊天室用 Google 時每秒最多 1 則(上面設定更高也一樣);
+被封鎖後聊天室暫停 60 秒,期間自動模式的訊息改放「譯」按鈕。熱鬧的聊天室建議用「點『譯』才翻」,或改用本機 llama。</div>
+<div class="row"><label>影片留言翻譯按鈕</label><input type="checkbox" id="commentTr"><span class="hint" style="margin:0">只有點了才翻,不受分頁開關限制</span></div>
+<div class="hint">「直播聊天室翻譯」適用 YouTube 直播聊天室、TwitCasting 播放頁旁的留言列表(直播、存檔)、Twitch 直播聊天室與影片回放留言;
+「影片留言翻譯按鈕」適用 YouTube 影片留言區與 TwitCasting「全部留言」頁。</div>
+<div class="hint">譯文另起一行顯示在原文下方,原文的會員貼圖、表情、emoji 不受影響。已是目標語言、只有貼圖或符號的訊息不翻;
+與字幕用同一引擎時字幕優先。引擎的位址、金鑰、模型沿用上方「翻譯」的設定;不帶字幕上下文,校正模式改為一般翻譯。
+開啟或更新擴充功能後,已開著的 YouTube 分頁要重新整理才會生效。</div>
+
+<h2>字幕顯示</h2>
+<div class="row"><label>顯示字幕</label><input type="checkbox" id="overlay"></div>
+<div class="row"><label>顯示方式</label><select id="displayMode">
+  <option value="float">網頁內懸浮框</option><option value="pip">獨立懸浮視窗(可拖到瀏覽器外)</option></select>
+  <button class="gray" id="resetFloat">重設懸浮框位置</button></div>
+<div class="hint">網頁內懸浮框:滑鼠移上去後可拖曳移動、右下角拖曳縮放,全螢幕也會顯示。<br>
+  獨立懸浮視窗:永遠在最上層,可拖到螢幕任何位置。因瀏覽器限制,需在網頁上按 Alt+Shift+P 或懸浮框的 ⧉ 開啟。</div>
+<div class="row"><label>版面</label><select id="layout">
+  <option value="combined">原文與譯文同一個框</option>
+  <option value="split">原文、譯文分開兩個框(可各自拖曳)</option></select></div>
+<div class="row"><label>顯示原文</label><input type="checkbox" id="showOriginal"></div>
+<div class="row"><label>顯示譯文</label><input type="checkbox" id="showTranslation"></div>
+<div class="row"><label>顯示暫定文字</label><input type="checkbox" id="showPartial"></div>
+<div class="row"><label>譯文字級 (px)</label><input type="number" id="fontSize" min="12" max="72"></div>
+<div class="hint">原文自動為譯文的 75%。</div>
+<h2>字幕樣式</h2>
+<div class="row"><label>字型</label><input type="text" id="fontFamily" list="fontList" placeholder="空白 = 預設(Noto Sans TC / 微軟正黑體)"></div>
+<datalist id="fontList">
+  <option value="Microsoft JhengHei"><option value="Noto Sans TC"><option value="Noto Serif TC"><option value="jf open 粉圓">
+  <option value="源泉圓體"><option value="Iansui"><option value="BIZ UDPGothic"><option value="Meiryo"><option value="Yu Gothic UI"></datalist>
+<div class="hint">可輸入電腦上已安裝的任何字型名稱。</div>
+<div class="row"><label>原文顏色</label><input type="color" id="srcColor">
+  <label style="flex:0 0 auto;color:#bbb">譯文顏色</label><input type="color" id="trColor">
+  <label style="flex:0 0 auto;color:#bbb">暫定文字</label><input type="color" id="partialColor"></div>
+<div class="row"><label>譯文粗體</label><input type="checkbox" id="trBold"></div>
+<div class="row"><label>描邊</label><input type="color" id="outlineColor">
+  <input type="number" id="outlineWidth" min="0" max="6" step="0.5"><span class="hint" style="margin:0">px,0 = 只有淡陰影</span></div>
+<div class="row"><label>背景顏色</label><input type="color" id="bgColor"></div>
+<div class="row"><label>背景不透明度</label><input type="number" id="bgOpacity" min="0" max="1" step="0.05"></div>
+<div class="hint">只影響網頁內懸浮框;獨立懸浮視窗固定黑底。</div>
+<div class="row"><label>同時顯示句數</label><input type="number" id="lines" min="1" max="5"></div>
+<div class="row"><label>每句停留 (秒)</label><input type="number" id="holdSec" min="2" max="60"></div>
+
+<p class="hint" style="margin-left:0">快捷鍵可在 chrome://extensions/shortcuts 修改(Alt+Shift+P 為網頁內按鍵,固定不可改)。</p>
+</div>
+
+<!-- ==================== 修正字典 ==================== -->
+<div class="page" id="dicts">
+  <div id="dside">
+    <div class="tools">
+      <button id="dNew">新增</button>
+      <button class="gray" id="dRename">重新命名</button>
+      <button class="red" id="dDelete">刪除</button>
+      <button class="gray" id="dReload" title="重新讀取字典清單">↻</button>
+      <button class="gray" id="dFolder">開啟資料夾</button>
+    </div>
+    <div id="offline">字幕服務未啟動,無法讀寫字典。<br><button id="dStartSrv" style="margin-top:8px">啟動服務</button></div>
+    <div id="dlist"></div>
+  </div>
+  <div id="dmain">
+    <div id="dbar">
+      <span id="dname">-</span>
+      <span class="seg"><button id="vTable" class="on">表格</button><button id="vText">純文字</button><button id="vTerms">翻譯術語表</button></span>
+      <input type="text" id="dFilter" placeholder="篩選…" style="flex:0 0 160px">
+      <button class="gray" id="dAdd">＋ 新增規則</button>
+      <span style="flex:1"></span>
+      <span id="dirty"></span>
+      <button class="gray" id="dRevert">放棄修改</button>
+      <button id="dSave">儲存 (Ctrl+S)</button>
+    </div>
+    <div id="dbody"><div id="dempty">請從左側選擇或新增字典</div></div>
+    <div id="dstatus"></div>
+  </div>
+</div>
+
+<script src="defaults.js"></script>
+<script src="srv.js"></script>
+<script src="options.js"></script>
+<script src="dict-editor.js"></script>
+</body></html>

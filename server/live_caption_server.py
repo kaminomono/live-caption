@@ -1,0 +1,980 @@
+# -*- coding: utf-8 -*-
+# 直播即時字幕 本機轉錄服務
+# 使用 FWhisperGUI 已安裝的 faster-whisper 環境與模型 (%LOCALAPPDATA%\FWhisperGUI)
+# 擴充功能經由 WebSocket 傳入 16kHz/mono/Int16 PCM,本服務以 VAD 斷句後轉錄並回傳文字
+import os, sys, json, time, site, asyncio, threading, glob, argparse, subprocess, shutil, io, wave, uuid, faulthandler
+import urllib.request, urllib.error
+from concurrent.futures import ThreadPoolExecutor
+
+os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
+HERE = os.path.dirname(os.path.abspath(__file__))
+FW_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "FWhisperGUI")
+MODEL_DIR = os.path.join(FW_DIR, "models")
+DICT_DIR = os.path.join(FW_DIR, "dicts")
+CONFIG_PATH = os.path.join(HERE, "server_config.json")
+SERVER_VERSION = "1.5.1"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
+SR = 16000
+
+DEFAULT_CONFIG = {
+    "host": "127.0.0.1",
+    "port": 8765,
+    "model": "large-v3-turbo",   # 擴充功能可在連線時指定其他模型
+    "device": "auto",            # auto / cuda / cpu
+    "compute_type": "auto",      # auto / float16 / int8_float16 / int8
+    "beam_size": 5,
+    "trad": True,                # 中文結果以 OpenCC 轉繁體
+    "cpu_threads": 0,            # 推論用 CPU 執行緒,0 = 自動(GPU 時 4、純 CPU 時邏輯核心的一半)
+    "low_priority": True,        # 服務與 Haas 以「低於正常」優先序執行,避免拖慢遊戲 / 瀏覽器
+}
+
+# Whisper 在無聲、純音樂時常產生的片尾幻覺:只有「整句就是這些」且實際語音不足 1 秒時才丟棄,
+# 主播真的說「ご視聴ありがとうございました」時(語音夠長)會保留
+OUTRO_ARTIFACTS = ["ご視聴ありがとうございました", "ご視聴ありがとうございます", "ご清聴ありがとうございました",
+                   "ご覧いただきありがとうございました", "チャンネル登録お願いします", "チャンネル登録をお願いします",
+                   "チャンネル登録よろしくお願いします", "thanks for watching", "thank you for watching",
+                   "please subscribe", "謝謝觀看", "感謝收看"]
+# 字幕組浮水印類幻覺,只要出現就丟棄(正常直播不會說)
+ALWAYS_GARBAGE = ["請不吝點贊訂閱", "字幕由", "Amara.org", "字幕志願者", "中文字幕", "MING PAO"]
+
+
+def log(*a):
+    print(time.strftime("[%H:%M:%S]"), *a, flush=True)
+
+
+def load_config():
+    cfg = dict(DEFAULT_CONFIG)
+    try:
+        with open(CONFIG_PATH, encoding="utf-8-sig") as f:
+            cfg.update(json.load(f))
+    except FileNotFoundError:
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(DEFAULT_CONFIG, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        log(f"server_config.json 讀取失敗,使用預設值: {e}")
+    return cfg
+
+
+CFG = load_config()
+
+# 由擴充功能(Native Messaging)啟動時會帶 --idle-exit,沒有連線超過指定分鐘數就自動結束以釋放 VRAM
+ap = argparse.ArgumentParser()
+ap.add_argument("--idle-exit", type=float, default=0, help="閒置幾分鐘後自動結束(0 = 不結束)")
+ARGS, _ = ap.parse_known_args()
+
+BELOW_NORMAL = 0x00004000
+if os.name == "nt" and CFG.get("low_priority", True):
+    # 降低整個服務的優先序:CPU 推論與 VAD 不會搶走遊戲、瀏覽器的 CPU 時間
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), BELOW_NORMAL)
+    except Exception:
+        pass
+
+
+def infer_threads(dev):
+    n = int(CFG.get("cpu_threads") or 0)
+    if n > 0:
+        return n
+    cores = os.cpu_count() or 4
+    return 4 if dev == "cuda" else max(2, cores // 2)
+
+# ---------- 載入 faster-whisper(與 FWhisperGUI worker 相同的 CUDA DLL 路徑處理) ----------
+log("載入 faster-whisper 函式庫中...")
+for b in set(site.getsitepackages() + [site.getusersitepackages()]):
+    nv = os.path.join(b, "nvidia")
+    if os.path.isdir(nv):
+        for d in os.listdir(nv):
+            p = os.path.join(nv, d, "bin")
+            if os.path.isdir(p):
+                os.environ["PATH"] = p + os.pathsep + os.environ.get("PATH", "")
+                try: os.add_dll_directory(p)
+                except Exception: pass
+
+import numpy as np
+from faster_whisper import WhisperModel
+from faster_whisper.utils import download_model
+try:
+    from faster_whisper.vad import get_speech_timestamps, VadOptions
+except Exception:
+    get_speech_timestamps = VadOptions = None
+try:
+    from websockets.asyncio.server import serve as ws_serve
+    WS_NEW = True
+except Exception:
+    from websockets import serve as ws_serve
+    WS_NEW = False
+try:
+    import ctranslate2
+    CUDA_N = ctranslate2.get_cuda_device_count()
+except Exception:
+    CUDA_N = 0
+
+try:
+    from opencc import OpenCC
+    CC = {"zh": OpenCC("s2twp"), "yue": OpenCC("s2hk")}
+except Exception:
+    CC = {}
+
+if get_speech_timestamps is None:
+    log("警告:此版 faster-whisper 沒有 VAD 模組,請執行 server\\安裝服務啟動器.bat 選 [2] 強制重新安裝")
+
+
+# ---------- 修正字典(格式與 FWhisperGUI 相同) ----------
+import re
+GROUP_REF = re.compile(r"\\(\d+)|\\g<([^>]*)>")
+
+
+def bad_group_ref(p, repl):
+    # 檢查取代字串引用的群組是否存在,避免套用時才出錯
+    for m in GROUP_REF.finditer(repl):
+        g = m.group(1) or m.group(2)
+        if g.isdigit():
+            if int(g) > p.groups: return g
+        elif g not in p.groupindex:
+            return g
+    return None
+
+
+def parse_dict_text(text, with_errs=False):
+    # 與 FWhisperGUI 的 parse_dict_text 相同規則
+    rules, hot, errs = [], [], []
+    for no, ln in enumerate(text.splitlines(), 1):
+        ln = ln.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        if ln.startswith("+"):
+            if ln[1:].strip(): hot.append(ln[1:].strip())
+            continue
+        if "=>" not in ln:
+            errs.append(dict(line=no, msg=f"缺少 =>: {ln}"))
+            continue
+        a, b = ln.split("=>", 1)
+        a, b = a.strip(), b.strip()
+        if a.startswith("re:"):
+            try:
+                p = re.compile(a[3:])
+                if p.search("") is not None:
+                    errs.append(dict(line=no, msg=f"正規式會匹配空字串: {ln}"))
+                    continue
+                g = bad_group_ref(p, b)
+                if g: errs.append(dict(line=no, msg=f"引用了不存在的群組 {g}: {ln}"))
+                else: rules.append((p, b))
+            except re.error as e:
+                errs.append(dict(line=no, msg=f"正規式錯誤({e}): {ln}"))
+        else:
+            for w in a.split("|"):
+                if w.strip(): rules.append((w.strip(), b))
+    return (rules, hot, errs) if with_errs else (rules, hot)
+
+
+def apply_dict(text, rules):
+    for a, b in rules:
+        try:
+            text = a.sub(b, text) if hasattr(a, "sub") else text.replace(a, b)
+        except Exception:
+            pass
+    return text
+
+
+def parse_terms(text):
+    # 翻譯術語表:每行「原文 => 譯名 #備註」(也接受 原文->譯名);# 開頭為註解
+    out = []
+    for ln in (text or "").splitlines():
+        ln = ln.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        note = ""
+        if " #" in ln:
+            ln, note = ln.split(" #", 1)
+        sep = "=>" if "=>" in ln else ("->" if "->" in ln else None)
+        if not sep:
+            continue
+        a, b = (x.strip() for x in ln.split(sep, 1))
+        if a and b:
+            out.append(dict(src=a, dst=b, note=note.strip()))
+    return out
+
+
+def dict_names(rules, hot):
+    # 已知專有名詞(給 LLM 校正參考):熱詞 + 一般替換規則的正確寫法
+    seen, out = set(), []
+    for w in list(hot) + [b for a, b in rules if not hasattr(a, "sub")]:
+        if w and w not in seen:
+            seen.add(w); out.append(w)
+    return out
+
+
+class DictCache:
+    # 每次轉錄前檢查修改時間,在 FWhisperGUI 編輯字典後不用重連就會生效
+    def __init__(self, name):
+        self.path = os.path.join(DICT_DIR, name + ".txt") if name else None
+        self.tpath = os.path.join(DICT_DIR, name + ".terms") if name else None
+        self.mtime = self.tmtime = None
+        self.rules, self.hot, self.terms = [], [], []
+        self.ver = 0           # 字典或術語表變更時遞增,用來通知擴充功能更新術語
+
+    def get(self):
+        if not self.path:
+            return [], []
+        m = os.path.getmtime(self.path) if os.path.exists(self.path) else None
+        if m != self.mtime:
+            if m is None:
+                self.rules, self.hot = [], []
+            else:
+                with open(self.path, encoding="utf-8-sig") as f:
+                    self.rules, self.hot = parse_dict_text(f.read())
+                log(f"字典 {os.path.basename(self.path)}:{len(self.rules)} 條替換,{len(self.hot)} 個熱詞")
+            self.mtime = m; self.ver += 1
+        tm = os.path.getmtime(self.tpath) if os.path.exists(self.tpath) else None
+        if tm != self.tmtime:
+            if tm is None:
+                self.terms = []
+            else:
+                with open(self.tpath, encoding="utf-8-sig") as f:
+                    self.terms = parse_terms(f.read())
+                log(f"翻譯術語表 {os.path.basename(self.tpath)}:{len(self.terms)} 條")
+            self.tmtime = tm; self.ver += 1
+        return self.rules, self.hot
+
+    def glossary(self):
+        return dict(terms=self.terms, names=dict_names(self.rules, self.hot))
+
+
+def list_dicts():
+    return sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(DICT_DIR, "*.txt")))
+
+
+DICT_TEMPLATE = ("# FWhisperGUI 修正字典(建議用程式內的字典編輯器修改)\n"
+                 "# 錯字 => 正確\n"
+                 "# 錯1|錯2 => 正確\n"
+                 "# re:正規式 => 取代\n"
+                 "# +熱詞(轉錄時提示模型)\n"
+                 "# 緊接在規則上一行的 # 註解會當成該規則的備註\n\n")
+
+
+def dict_path(name):
+    # 檔名規則與 FWhisperGUI 新增字典相同
+    name = re.sub(r'[\\/:*?"<>|]', "_", (name or "").strip())
+    if not name or name in (".", ".."):
+        raise ValueError("字典名稱無效")
+    return name, os.path.join(DICT_DIR, name + ".txt")
+
+
+def dict_op(m):
+    t = m.get("type")
+    if t == "dict_list":
+        out = []
+        for n in list_dicts():
+            p = os.path.join(DICT_DIR, n + ".txt")
+            with open(p, encoding="utf-8-sig") as f:
+                r, h = parse_dict_text(f.read())
+            tp = p[:-4] + ".terms"
+            nt = 0
+            if os.path.exists(tp):
+                with open(tp, encoding="utf-8-sig") as f: nt = len(parse_terms(f.read()))
+            out.append(dict(name=n, mtime=os.path.getmtime(p), rules=len(r), hot=len(h), terms=nt))
+        return dict(type="dict_list", dicts=out, dir=DICT_DIR)
+    if t == "convert":
+        # 簡轉繁(給 Sakura 等只輸出簡體的模型用)
+        conv = CC.get(m.get("lang") or "zh")
+        return dict(type="converted", text=conv.convert(m.get("text") or "") if conv else m.get("text"), ok=bool(conv))
+    name, path = dict_path(m.get("name"))
+    tpath = path[:-4] + ".terms"
+    if t == "dict_glossary":
+        dc = DictCache(name); dc.get()
+        return dict(type="glossary", **dc.glossary())
+    if t == "dict_read":
+        terms = ""
+        if os.path.exists(tpath):
+            with open(tpath, encoding="utf-8-sig") as f: terms = f.read()
+        if not os.path.exists(path):
+            return dict(type="dict", name=name, text=DICT_TEMPLATE, terms=terms, mtime=0, new=True)
+        with open(path, encoding="utf-8-sig") as f:
+            return dict(type="dict", name=name, text=f.read(), terms=terms, mtime=os.path.getmtime(path))
+    if t == "dict_save":
+        text = m.get("text") or ""
+        # 另一邊(FWhisperGUI)在開啟後修改過時拒絕覆蓋,避免互相蓋掉
+        base = m.get("mtime")
+        if base is not None and os.path.exists(path) and abs(os.path.getmtime(path) - base) > 0.001 and not m.get("force"):
+            return dict(type="dict_saved", name=name, ok=False, conflict=True,
+                        msg="字典已在其他地方(例如 FWhisperGUI)被修改,請重新載入後再存,或選擇強制覆蓋")
+        if not m.get("overwrite", True) and os.path.exists(path):
+            return dict(type="dict_saved", name=name, ok=False, msg="已有同名字典")
+        _, _, errs = parse_dict_text(text, with_errs=True)
+        os.makedirs(DICT_DIR, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text if text.endswith("\n") else text + "\n")
+        os.replace(tmp, path)
+        if "terms" in m:
+            # 翻譯術語表另存 .terms(FWhisperGUI 只讀 .txt,不受影響);內容為空就刪除
+            terms = m.get("terms") or ""
+            if parse_terms(terms) or terms.strip():
+                with open(tpath + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+                    f.write(terms if terms.endswith("\n") else terms + "\n")
+                os.replace(tpath + ".tmp", tpath)
+            elif os.path.exists(tpath):
+                os.remove(tpath)
+        log(f"字典已儲存: {name}.txt")
+        return dict(type="dict_saved", name=name, ok=True, errs=errs, mtime=os.path.getmtime(path))
+    if t == "dict_delete":
+        if os.path.exists(path):
+            # 保留一份備份,避免誤刪
+            bak = path[:-4] + ".deleted"
+            if os.path.exists(bak): os.remove(bak)
+            os.replace(path, bak)
+            if os.path.exists(tpath):
+                tb = tpath + ".deleted"
+                if os.path.exists(tb): os.remove(tb)
+                os.replace(tpath, tb)
+            log(f"字典已刪除(備份為 {os.path.basename(bak)}): {name}.txt")
+        return dict(type="dict_deleted", name=name, ok=True)
+    if t == "dict_rename":
+        new, npath = dict_path(m.get("new_name"))
+        if os.path.exists(npath):
+            return dict(type="dict_renamed", ok=False, msg="已有同名字典")
+        os.replace(path, npath)
+        if os.path.exists(tpath):
+            os.replace(tpath, npath[:-4] + ".terms")
+        return dict(type="dict_renamed", ok=True, name=new, old=name)
+    return dict(type="error", msg="未知的字典操作")
+
+
+# 不在 faster-whisper 內建清單的模型:名稱 → Hugging Face repo(CTranslate2 格式)
+MODEL_REPOS = {
+    "kotoba-whisper-v2.0": "kotoba-tech/kotoba-whisper-v2.0-faster",   # 日文特化,只輸出日文
+}
+JA_ONLY = {"kotoba-whisper-v2.0", "haas-ja"}
+
+
+def list_models():
+    out = []
+    for p in glob.glob(os.path.join(MODEL_DIR, "*")):
+        if os.path.exists(os.path.join(p, ".complete")):
+            out.append(os.path.basename(p))
+    if haas_binary():
+        out.append("haas-ja")
+    return sorted(out)
+
+
+# ---------- Haas-JA(speech.cpp 的 HTTP 服務) ----------
+HAAS_MODEL = "haas-ja-v1.0"
+
+
+def haas_binary():
+    la = os.environ.get("LOCALAPPDATA", "")
+    for p in (os.path.join(FW_DIR, "speech.cpp", "speech.exe"),
+              os.path.join(la, "Programs", "speech.cpp", "current", "speech.exe"),
+              shutil.which("speech")):
+        if p and os.path.exists(p):
+            return p
+    return None
+
+
+def wav_bytes(audio):
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR)
+        w.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
+    return b.getvalue()
+
+
+class HaasBackend:
+    """speech serve haas-ja-v1.0;以 /v1/audio/transcriptions 辨識,單次逾時 15 秒,失敗自動重啟一次"""
+
+    def __init__(self, notify, dev):
+        self.notify, self.dev = notify, dev
+        self.proc = None
+        self.url = None
+        self.start()
+
+    def start(self, wait=900):
+        exe = haas_binary()
+        if not exe:
+            raise RuntimeError("找不到 speech.cpp,請執行 server\\安裝服務啟動器.bat 並選擇安裝 Haas-JA")
+        device = "cpu" if self.dev == "cpu" else "auto"
+        cmd = [exe, "serve", HAAS_MODEL, "--host", "127.0.0.1", "--port", "0", "--device", device,
+               "--threads", str(infer_threads("cuda" if device == "auto" else "cpu"))]
+        flags = 0
+        if os.name == "nt":
+            flags = 0x08000000 | (BELOW_NORMAL if CFG.get("low_priority", True) else 0)   # 無視窗 + 低優先序
+        log("啟動 Haas-JA:", " ".join(cmd[1:]))
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                     creationflags=flags, text=True, encoding="utf-8", errors="replace")
+        t0 = time.time()
+        last = ""
+        # 首次會自動下載模型(約 660MB),最多等 15 分鐘;重啟時模型已在本機,只等 wait 秒
+        while time.time() - t0 < wait:
+            line = self.proc.stdout.readline()
+            if not line:
+                if self.proc.poll() is not None:
+                    raise RuntimeError(f"Haas-JA 啟動失敗(結束碼 {self.proc.returncode}):{last}")
+                # 輸出已結束但行程還在:稍等再查,避免空轉吃光 CPU
+                time.sleep(0.2)
+                continue
+            line = line.strip()
+            if line:
+                last = line[-200:]
+            m = re.search(r"Ready at (http://127\.0\.0\.1:\d+)", line)
+            if m:
+                self.url = m.group(1)
+                threading.Thread(target=self._drain, daemon=True).start()
+                return
+            if re.search(r"%|fetch|download", line, re.I):
+                self.notify("Haas-JA:" + last[-80:])
+        raise RuntimeError("Haas-JA 啟動逾時")
+
+    def _drain(self):
+        # 持續讀掉輸出,避免管線塞滿卡住 speech.exe
+        try:
+            for _ in self.proc.stdout: pass
+        except Exception:
+            pass
+
+    def _post(self, audio, hot):
+        bd = "----lc" + uuid.uuid4().hex
+        parts = []
+        def field(k, v):
+            parts.append(f'--{bd}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+        field("language", "ja")
+        field("response_format", "json")
+        for w in hot[:50]:
+            field("keywords[]", w.replace("\n", " "))
+        parts.append(f'--{bd}\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\n'
+                     f'Content-Type: audio/wav\r\n\r\n'.encode() + wav_bytes(audio) + b"\r\n")
+        parts.append(f"--{bd}--\r\n".encode())
+        req = urllib.request.Request(self.url + "/v1/audio/transcriptions", data=b"".join(parts),
+                                     headers={"Content-Type": "multipart/form-data; boundary=" + bd})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read().decode("utf-8")).get("text", "")
+
+    def transcribe(self, audio, hot):
+        try:
+            return self._post(audio, hot)
+        except Exception as e:
+            log(f"Haas-JA 辨識失敗({e}),重新啟動後再試一次")
+            self.close()
+            self.start(wait=90)
+            return self._post(audio, hot)
+
+    def close(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.kill()
+        self.proc = None
+
+
+# ---------- 模型管理(全部推論都在單一執行緒,多個連線自然排隊) ----------
+EXEC = ThreadPoolExecutor(max_workers=1)
+MODEL = {"name": None, "obj": None, "device": None, "ct": None, "kind": "whisper"}
+
+
+def pick_device(ct_override=None):
+    # 擴充功能設定的運算精度優先於 server_config.json
+    dev, ct = CFG["device"], (ct_override if ct_override and ct_override != "auto" else CFG["compute_type"])
+    if dev == "auto":
+        dev = "cuda" if CUDA_N > 0 else "cpu"
+    if ct == "auto":
+        ct = "float16" if dev == "cuda" else "int8"
+    if dev == "cpu" and ct in ("float16", "int8_float16"):
+        ct = "int8"   # CPU 不支援 float16 運算
+    return dev, ct
+
+
+def ensure_model(name):
+    target = os.path.join(MODEL_DIR, name)
+    flag = os.path.join(target, ".complete")
+    if os.path.exists(flag):
+        return target
+    log(f"首次使用 {name},下載模型中(只需一次)...")
+    download_model(MODEL_REPOS.get(name, name), output_dir=target)
+    open(flag, "w").close()
+    return target
+
+
+def load_model(name, notify, ct_override=None):
+    # 在推論執行緒中呼叫
+    dev, ct = pick_device(ct_override)
+    if name == "haas-ja":
+        ct = "q8_0"
+    if MODEL["name"] == name and MODEL["obj"] is not None and MODEL["ct"] == ct:
+        return
+    old = MODEL["obj"]
+    MODEL["obj"] = None
+    if isinstance(old, HaasBackend):
+        old.close()
+    if name == "haas-ja":
+        notify("啟動 Haas-JA 日文辨識引擎(首次會下載模型約 660MB)...")
+        hb = HaasBackend(notify, dev)
+        MODEL.update(name=name, obj=hb, device="gpu" if dev == "cuda" else dev, ct=ct, kind="haas")
+        log(f"模型就緒: haas-ja / {hb.url}")
+        return
+    path = ensure_model(name)
+    notify(f"載入模型 {name} 到 {dev.upper()} ({ct})...")
+    try:
+        m = WhisperModel(path, device=dev, compute_type=ct, cpu_threads=infer_threads(dev))
+        if dev != "cpu":
+            g, _ = m.transcribe(np.zeros(SR, dtype=np.float32), language="en", beam_size=1,
+                                vad_filter=False, without_timestamps=True)
+            for _ in g: pass
+    except Exception as e:
+        if dev == "cpu":
+            raise
+        log(f"GPU 載入失敗({e}),改用 CPU int8")
+        dev, ct = "cpu", "int8"
+        m = WhisperModel(path, device=dev, compute_type=ct, cpu_threads=infer_threads(dev))
+    MODEL.update(name=name, obj=m, device=dev, ct=ct, kind="whisper")
+    log(f"模型就緒: {name} / {dev} / {ct}")
+
+
+def vad_segments(audio, silence_ms, threshold):
+    # 回傳 [(start, end), ...](樣本數)
+    if get_speech_timestamps is None:
+        return [(0, len(audio))] if np.abs(audio).mean() > 0.003 else []
+    opts = VadOptions(threshold=threshold, min_silence_duration_ms=max(100, silence_ms // 2),
+                      speech_pad_ms=0, min_speech_duration_ms=200)
+    try:
+        ts = get_speech_timestamps(audio, opts)
+    except TypeError:
+        ts = get_speech_timestamps(audio, vad_options=opts)
+    return [(t["start"], t["end"]) for t in ts]
+
+
+PUNCT_TAIL = re.compile(r"[\s。、．，.,!！?？…~～]+$")
+
+
+def is_garbage(text, audio_sec=None, speech_sec=None):
+    """丟棄辨識幻覺。audio_sec = 音訊長度,speech_sec = VAD 判定的實際語音秒數"""
+    t = text.strip()
+    core = re.sub(r"[\W_]+", "", t, flags=re.UNICODE)
+    if not core:
+        return True                                    # 只有標點
+    if any(b in t for b in ALWAYS_GARBAGE):
+        return True
+    # 單獨一個助詞(が、の、は…)不是完整的話
+    if re.fullmatch(r"[どがのはをにへでもやぞぜ]", PUNCT_TAIL.sub("", t)):
+        return True
+    # 片尾幻覺:整句就是「ご視聴ありがとう…」且語音不足 1 秒
+    if PUNCT_TAIL.sub("", t).lower() in OUTRO_ARTIFACTS and (speech_sec is None or speech_sec < 1.0):
+        return True
+    # 字數遠超過音訊長度可能說出的量,或同一片段重複 6 次以上(解碼迴圈)
+    if audio_sec:
+        if len(core) > max(48, audio_sec * 32 + 24):
+            return True
+        loop = re.search(r"(.{2,24}?)\1{5,}", core)
+        if loop and len(loop.group(0)) > max(24, audio_sec * 14):
+            return True
+    if len(core) >= 12 and len(set(core)) <= 3:
+        return True
+    # 大部分是符號
+    if len(t) >= 3 and len(re.findall(r"\w", t)) / len(t) < 0.4:
+        return True
+    return False
+
+
+class LocalAgreement:
+    """連續兩次暫定辨識結果的共同開頭視為「已確定」,避免暫定字幕一直跳動"""
+
+    def __init__(self):
+        self.prev = ""
+        self.confirmed = ""
+
+    def update(self, hyp):
+        common = os.path.commonprefix([self.prev, hyp])
+        if not hyp.startswith(self.confirmed):
+            self.confirmed = os.path.commonprefix([self.confirmed, hyp])
+        if len(common) > len(self.confirmed):
+            self.confirmed = common
+        self.prev = hyp
+        return self.confirmed
+
+    def reset(self):
+        self.prev = self.confirmed = ""
+
+
+def transcribe(audio, sess, final):
+    m = MODEL["obj"]
+    rules, hot = sess.dict.get()
+    if MODEL["kind"] == "haas":
+        text = m.transcribe(audio, hot if sess.haas_keywords else [])
+        if rules: text = apply_dict(text, rules)
+        return text.strip(), "ja"
+    lang = sess.language
+    prompt = None
+    if sess.context and final and sess.prev_text:
+        prompt = sess.prev_text[-120:]
+    elif CFG.get("trad") and lang in ("zh", "yue"):
+        prompt = "以下是繁體中文的句子。"
+    kw = dict(language=lang, task="transcribe", beam_size=CFG["beam_size"] if final else 1,
+              vad_filter=False, condition_on_previous_text=False, without_timestamps=True,
+              initial_prompt=prompt, temperature=[0.0, 0.2, 0.4] if final else 0.0)
+    if hot:
+        kw["hotwords"] = " ".join(hot)
+    while True:
+        try:
+            gen, info = m.transcribe(audio, **kw)
+            segs = list(gen)
+            break
+        except TypeError as e:
+            bad = [k for k in ("hotwords",) if k in kw and k in str(e)]
+            if not bad: raise
+            kw.pop(bad[0])
+    out = []
+    for s in segs:
+        if final and getattr(s, "no_speech_prob", 0) > 0.6 and getattr(s, "avg_logprob", 0) < -1.0:
+            continue
+        out.append(s.text.strip())
+    text = "".join(out) if (info.language in ("ja", "zh", "yue", "ko", "th")) else " ".join(out)
+    conv = CC.get(info.language) if CFG.get("trad") else None
+    if conv: text = conv.convert(text)
+    if rules: text = apply_dict(text, rules)
+    return text.strip(), info.language
+
+
+# ---------- 卡住保護 ----------
+SESSIONS = set()
+
+
+def fatal(reason):
+    # 推論或事件迴圈卡死時:記錄各執行緒位置,通知擴充功能後結束行程,由擴充功能自動重新啟動
+    log(f"服務卡住,自動結束以便重新啟動:{reason}")
+    try:
+        faulthandler.dump_traceback(file=sys.stdout, all_threads=True)
+        sys.stdout.flush()
+    except Exception:
+        pass
+    try:
+        if isinstance(MODEL["obj"], HaasBackend):
+            MODEL["obj"].close()
+    except Exception:
+        pass
+    os._exit(3)
+
+
+async def infer(sess, fn, *args, audio_sec=0.0):
+    # 單次推論逾時:一般 30 秒,長音訊或 CPU 模式放寬為音訊長度 4 倍;沒人說話時不會呼叫,不受影響
+    loop = asyncio.get_running_loop()
+    limit = max(30.0, audio_sec * 4)
+    fut = loop.run_in_executor(EXEC, fn, *args)
+    try:
+        return await asyncio.wait_for(asyncio.shield(fut), limit)
+    except asyncio.TimeoutError:
+        pass
+    if MODEL["kind"] == "haas" and MODEL["obj"] is not None:
+        # Haas:結束 speech.exe 讓卡住的請求失敗,給它 20 秒自行恢復
+        log(f"Haas-JA 辨識超過 {limit:.0f} 秒,結束 speech.exe 後重試")
+        MODEL["obj"].close()
+        try:
+            return await asyncio.wait_for(asyncio.shield(fut), 120)
+        except asyncio.TimeoutError:
+            pass
+    for s in list(SESSIONS):
+        await send(s.ws, type="error", fatal=True, msg="辨識卡住,字幕服務自動重新啟動中…")
+    await asyncio.sleep(0.3)
+    fatal(f"單次辨識超過 {limit:.0f} 秒沒有結果")
+
+
+def loop_watchdog(loop):
+    # 事件迴圈 20 秒沒有回應(連線、交握都會卡住)時自動結束
+    beat = {"t": time.time()}
+
+    def tick():
+        beat["t"] = time.time()
+        loop.call_later(1, tick)
+    loop.call_soon_threadsafe(tick)
+
+    def watch():
+        while True:
+            time.sleep(2)
+            lag = time.time() - beat["t"]
+            if lag > 20:
+                fatal(f"事件迴圈 {lag:.0f} 秒沒有回應")
+    threading.Thread(target=watch, daemon=True).start()
+
+
+# ---------- 連線工作階段 ----------
+class Session:
+    def __init__(self, ws, opt):
+        self.ws = ws
+        self.language = opt.get("language") or None
+        if self.language == "auto": self.language = None
+        self.model = opt.get("model") or CFG["model"]
+        self.compute_type = opt.get("compute_type") or "auto"
+        self.partial = bool(opt.get("partial", True))
+        self.context = bool(opt.get("context", False))
+        self.silence_ms = int(opt.get("silence_ms", 600))
+        self.max_sec = float(opt.get("max_sec", 12))
+        self.threshold = float(opt.get("vad_threshold", 0.5))
+        self.dict = DictCache(opt.get("dict") or "")
+        self.buf = np.zeros(0, dtype=np.float32)
+        self.base = 0          # buf[0] 對應的串流樣本位置
+        self.total = 0
+        self.seq = 0
+        self.prev_text = ""
+        self.gver = -1          # 已送給擴充功能的術語版本
+        self.last_partial = 0.0
+        self.la = LocalAgreement()
+        self.haas_keywords = bool(opt.get("haas_keywords", True))
+        self.slow = 0           # 連續辨識過慢的次數
+        self.closed = False
+
+
+async def send(ws, **k):
+    try:
+        await ws.send(json.dumps(k, ensure_ascii=False))
+    except Exception:
+        pass
+
+
+def trim(sess, snap_base, pos):
+    # 丟棄快照座標 pos 之前的音訊;快照後緩衝可能已被上限裁切,需換算成目前座標
+    drop = pos - (sess.base - snap_base)
+    if drop > 0:
+        drop = min(drop, len(sess.buf))
+        sess.buf = sess.buf[drop:]; sess.base += drop
+
+
+async def push_glossary(sess):
+    if sess.dict.ver != sess.gver:
+        sess.gver = sess.dict.ver
+        await send(sess.ws, type="glossary", **sess.dict.glossary())
+
+
+async def processor(sess):
+    loop = asyncio.get_running_loop()
+    pad = int(0.2 * SR)
+    sil = int(sess.silence_ms / 1000 * SR)
+    maxn = int(sess.max_sec * SR)
+    last_len = 0
+    while not sess.closed:
+        await asyncio.sleep(0.25)
+        n = len(sess.buf)
+        if n - last_len < int(0.25 * SR):
+            continue
+        last_len = n
+        buf = sess.buf.copy()
+        base = sess.base
+        try:
+            segs = await infer(sess, vad_segments, buf, sess.silence_ms, sess.threshold)
+        except Exception as e:
+            await send(sess.ws, type="error", msg=f"VAD 失敗: {e}")
+            continue
+        if not segs:
+            # 沒有語音:只保留最後 0.5 秒,避免切到句首
+            keep = int(0.5 * SR)
+            if n > keep:
+                trim(sess, base, n - keep); last_len = len(sess.buf)
+            continue
+        s0, e_last = segs[0][0], segs[-1][1]
+        tail = n - e_last
+        span = n - s0
+        cut = None
+        if tail >= sil:
+            cut = e_last
+        elif span >= maxn:
+            # 句子過長:在最後一個停頓切開;沒有停頓就直接整段送出
+            cut = segs[-2][1] if len(segs) >= 2 and segs[-2][1] - s0 > 2 * SR else n
+        if cut is not None:
+            a = max(0, s0 - pad)
+            b = min(n, cut + pad)
+            chunk = buf[a:b]
+            speech_sec = sum(min(e, cut) - st for st, e in segs if st < cut) / SR
+            t0 = time.time()
+            try:
+                text, lang = await infer(sess, transcribe, chunk, sess, True, audio_sec=len(chunk) / SR)
+            except Exception as e:
+                await send(sess.ws, type="error", msg=f"轉錄失敗: {e}")
+                text, lang = "", None
+            await check_speed(sess, time.time() - t0, len(chunk) / SR)
+            sess.seq += 1
+            sess.la.reset()
+            await push_glossary(sess)
+            if text and not is_garbage(text, len(chunk) / SR, speech_sec):
+                sess.prev_text = text
+                await send(sess.ws, type="final", id=sess.seq, text=text, lang=lang,
+                           start=round((base + a) / SR, 2), end=round((base + b) / SR, 2))
+            else:
+                await send(sess.ws, type="partial", id=sess.seq, text="")
+            trim(sess, base, cut); last_len = len(sess.buf)
+            sess.last_partial = time.time()
+        elif sess.partial and time.time() - sess.last_partial >= partial_interval() and span >= int(0.6 * SR):
+            sess.last_partial = time.time()
+            chunk = buf[max(0, s0 - pad):]
+            try:
+                text, _ = await infer(sess, transcribe, chunk, sess, False, audio_sec=len(chunk) / SR)
+                if text and not is_garbage(text, len(chunk) / SR):
+                    stable = sess.la.update(text)
+                    await send(sess.ws, type="partial", id=sess.seq + 1, text=text, stable=stable)
+            except Exception:
+                pass
+
+
+def partial_interval():
+    # Haas 很快,可以更頻繁更新暫定文字;LocalAgreement 需要連續的辨識結果比對
+    return 0.4 if MODEL["kind"] == "haas" else 0.6
+
+
+async def check_speed(sess, took, audio_sec):
+    # 辨識時間接近音訊長度就會越積越多:連續 3 句過慢時關閉暫定文字並提示
+    if audio_sec < 1:
+        return
+    sess.slow = sess.slow + 1 if took > audio_sec * 0.8 else 0
+    if sess.slow == 3:
+        log(f"辨識跟不上(單句 {took:.1f}s / 音訊 {audio_sec:.1f}s)")
+        msg = "辨識速度跟不上直播"
+        if sess.partial:
+            sess.partial = False
+            msg += ",已自動關閉暫定文字"
+        msg += ";建議改用較小的模型或 int8_float16"
+        await send(sess.ws, type="error", msg=msg)
+
+
+def origin_ok(ws):
+    # 只允許擴充功能連線,避免一般網頁偷連本機服務
+    try:
+        h = ws.request.headers if WS_NEW else ws.request_headers
+        o = h.get("Origin") or ""
+    except Exception:
+        o = ""
+    return o == "" or o.startswith("chrome-extension://") or o.startswith("moz-extension://")
+
+
+CONN = {"n": 0, "idle_since": time.time()}
+STOP = None   # asyncio.Event,收到 shutdown 或閒置逾時時設定
+
+
+async def handler(ws, path=None):
+    if not origin_ok(ws):
+        await ws.close(1008, "origin not allowed")
+        return
+    CONN["n"] += 1
+    try:
+        await handle(ws)
+    finally:
+        CONN["n"] -= 1
+        if CONN["n"] == 0:
+            CONN["idle_since"] = time.time()
+
+
+async def handle(ws):
+    peer = getattr(ws, "remote_address", None)
+    await send(ws, type="hello", version=SERVER_VERSION, dicts=list_dicts(), models=list_models(),
+               loaded=MODEL["name"], default_model=CFG["model"], cuda=CUDA_N > 0,
+               device=MODEL["device"], compute_type=MODEL["ct"])
+    sess = None
+    task = None
+    loop = asyncio.get_running_loop()
+    try:
+        async for msg in ws:
+            if isinstance(msg, (bytes, bytearray)):
+                if sess is None:
+                    continue
+                a = np.frombuffer(msg, dtype=np.int16).astype(np.float32) / 32768.0
+                sess.buf = np.concatenate([sess.buf, a])
+                sess.total += len(a)
+                # 推論跟不上時避免緩衝無限增長(保留 60 秒)
+                lim = 60 * SR
+                if len(sess.buf) > lim:
+                    d = len(sess.buf) - lim
+                    sess.buf = sess.buf[d:]; sess.base += d
+                continue
+            try:
+                m = json.loads(msg)
+            except Exception:
+                continue
+            if m.get("type") == "start":
+                if task: sess.closed = True; task.cancel()
+                if sess: SESSIONS.discard(sess)
+                sess = Session(ws, m)
+                SESSIONS.add(sess)
+                # 日文專用模型遇到非日文設定時,改用預設 Whisper
+                if sess.model in JA_ONLY and sess.language != "ja":
+                    fb = CFG["model"] if CFG["model"] not in JA_ONLY else "large-v3-turbo"
+                    await send(ws, type="error", msg=f"{sess.model} 只支援日文,語言不是日文,改用 {fb}")
+                    sess.model = fb
+                log(f"開始: {peer} 模型={sess.model} 語言={sess.language or '自動'} 字典={m.get('dict') or '無'}")
+                if sess.model not in list_models() and sess.model != MODEL["name"]:
+                    await send(ws, type="status", ready=False,
+                               text=f"首次使用 {sess.model},下載模型中(只需一次,可能需數分鐘)...")
+
+                def notify(t):
+                    asyncio.run_coroutine_threadsafe(send(ws, type="status", ready=False, text=t), loop)
+                try:
+                    await loop.run_in_executor(EXEC, load_model, sess.model, notify, sess.compute_type)
+                except Exception as e:
+                    await send(ws, type="error", msg=f"模型載入失敗: {e}")
+                    continue
+                ready = f"就緒 ({MODEL['name']} / {MODEL['device']} / {MODEL['ct']})"
+                if MODEL["device"] == "cpu":
+                    # 純 CPU:暫定文字會讓運算量加倍,自動關閉
+                    tips = []
+                    if sess.partial:
+                        sess.partial = False
+                        tips.append("已自動關閉暫定文字")
+                    if sess.model in ("large-v3", "large-v2", "large-v1", "large"):
+                        tips.append("建議改用 small / medium / large-v3-turbo")
+                    ready += ";CPU 模式" + ("," + ",".join(tips) if tips else "")
+                    log(f"CPU 模式:{','.join(tips) or '照設定執行'}")
+                await send(ws, type="status", ready=True, text=ready)
+                try:
+                    sess.dict.get()
+                    await push_glossary(sess)
+                except Exception as e:
+                    log(f"讀取字典失敗: {e}")
+                task = asyncio.create_task(processor(sess))
+            elif m.get("type") == "stop":
+                if sess: sess.closed = True
+            elif m.get("type") == "ping":
+                await send(ws, type="pong")
+            elif m.get("type") == "shutdown":
+                log("收到關閉要求")
+                await send(ws, type="bye")
+                STOP.set()
+            elif str(m.get("type", "")).startswith("dict_") or m.get("type") == "convert":
+                try:
+                    r = dict_op(m)
+                except Exception as e:
+                    r = dict(type="error", msg=f"字典操作失敗: {e}")
+                r["req"] = m.get("req")
+                await send(ws, **r)
+    except Exception as e:
+        log(f"連線中斷: {e}")
+    finally:
+        if sess: sess.closed = True; SESSIONS.discard(sess)
+        if task: task.cancel()
+        if sess: log(f"結束: {peer}")   # 字典操作、簡轉繁等短連線不記錄
+
+
+async def idle_watch(minutes):
+    while not STOP.is_set():
+        await asyncio.sleep(5)
+        if CONN["n"] == 0 and time.time() - CONN["idle_since"] >= minutes * 60:
+            log(f"閒置超過 {minutes:g} 分鐘,自動結束以釋放 GPU 記憶體")
+            STOP.set()
+
+
+async def main():
+    global STOP
+    STOP = asyncio.Event()
+    host, port = CFG["host"], int(CFG["port"])
+    log(f"CUDA 裝置數: {CUDA_N},預設模型: {CFG['model']},OpenCC: {'有' if CC else '無'}")
+    log(f"字典資料夾: {DICT_DIR}({len(list_dicts())} 個)")
+    async with ws_serve(handler, host, port, max_size=2 ** 22, ping_interval=20):
+        log(f"字幕服務已啟動: ws://{host}:{port}  (關閉此視窗即停止)")
+        loop_watchdog(asyncio.get_running_loop())
+        if ARGS.idle_exit > 0:
+            log(f"由擴充功能啟動:沒有連線 {ARGS.idle_exit:g} 分鐘後自動結束")
+            asyncio.create_task(idle_watch(ARGS.idle_exit))
+        await STOP.wait()
+    EXEC.shutdown(wait=False, cancel_futures=True)
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
+    except OSError as e:
+        log(f"無法啟動(連接埠 {CFG['port']} 可能已被佔用,或服務已在執行中): {e}")
+    # 推論執行緒可能還在跑,直接結束行程以確實釋放 GPU 記憶體
+    sys.stdout.flush()
+    os._exit(0)

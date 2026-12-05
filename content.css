@@ -1,0 +1,37 @@
+.lc-float {
+  position: fixed; z-index: 2147483646; box-sizing: border-box;
+  display: flex; flex-direction: column; border: 1px dashed transparent; border-radius: 6px;
+  cursor: move; user-select: none;
+  font-family: "Noto Sans TC", "Microsoft JhengHei", "Yu Gothic UI", "Meiryo", sans-serif;
+}
+.lc-float .lc-head, .lc-float .lc-status { text-shadow: none; }
+.lc-float:hover, .lc-float.lc-dragging { border-color: rgba(255,255,255,.45); background: rgba(0,0,0,.15); }
+.lc-float .lc-head {
+  position: absolute; top: -24px; right: 0; height: 22px; display: flex; gap: 2px; align-items: center;
+  padding: 0 4px; border-radius: 4px 4px 0 0; background: rgba(30,30,30,.85); opacity: 0; transition: opacity .15s;
+}
+.lc-float:hover .lc-head, .lc-float.lc-dragging .lc-head { opacity: 1; }
+.lc-float .lc-title { color: #bbb; font-size: 11px; padding: 0 6px 0 2px; }
+.lc-float .lc-head button {
+  all: unset; cursor: pointer; color: #fff; font-size: 13px; width: 20px; height: 20px; text-align: center; line-height: 20px; border-radius: 3px;
+}
+.lc-float .lc-head button:hover { background: #555; }
+.lc-float .lc-body {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
+  gap: 4px; overflow: hidden; padding: 2px 4px;
+}
+.lc-float .lc-line {
+  border-radius: 6px; padding: 3px 12px 4px; text-align: center; max-width: 100%; box-sizing: border-box;
+  line-height: 1.35; word-break: break-word;
+}
+.lc-float .lc-partial .lc-src, .lc-float .lc-preview { font-style: italic; }
+.lc-float .lc-hint { cursor: pointer; color: #90caf9; }
+.lc-float .lc-status {
+  align-self: center; margin: 2px 0; padding: 2px 10px; border-radius: 4px;
+  background: rgba(180, 90, 0, .85); color: #fff; font-size: 13px;
+}
+.lc-float .lc-grip {
+  position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; opacity: 0;
+  background: linear-gradient(135deg, transparent 50%, rgba(255,255,255,.7) 50%); border-radius: 0 0 6px 0;
+}
+.lc-float:hover .lc-grip { opacity: 1; }

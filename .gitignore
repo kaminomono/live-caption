@@ -1,0 +1,23 @@
+# 字幕服務執行時產生的檔案
+server/server.log
+server/server.prev.log
+server/llama.pid
+# 安裝服務啟動器時依本機路徑產生（內含本機資料夾路徑）
+server/com.livecaption.server.json
+__pycache__/
+*.pyc
+
+# 打包輸出
+*.zip
+*.crx
+*.pem
+build/
+dist/
+
+# 本機捷徑
+*.lnk
+
+# 系統檔
+.DS_Store
+Thumbs.db
+desktop.ini

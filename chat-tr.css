@@ -1,0 +1,81 @@
+/* 聊天室 / 留言翻譯:顏色跟著 YouTube 深色 / 淺色主題 */
+.lc-ctr {
+  display: block;
+  margin: 1px 0 2px;
+  padding-left: 6px;
+  border-left: 2px solid var(--yt-spec-call-to-action, #3ea6ff);
+  color: var(--yt-live-chat-primary-text-color, var(--yt-spec-text-primary, inherit));
+  opacity: .85;
+  font-size: inherit;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.lc-ctr.lc-dim { opacity: .5; font-style: italic; }
+.lc-ctr.lc-err { color: #e57373; opacity: .9; }
+.lc-cbtn {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 16px;
+  vertical-align: middle;
+  cursor: pointer;
+  user-select: none;
+  color: var(--yt-spec-text-secondary, #aaa);
+  border: 1px solid var(--yt-spec-10-percent-layer, rgba(128,128,128,.4));
+  opacity: .55;
+}
+.lc-cbtn:hover { opacity: 1; color: var(--yt-spec-call-to-action, #3ea6ff); }
+.lc-cwrap { margin: 4px 0 2px; font-size: 1.4rem; }
+.lc-cwrap .lc-cbtn { margin-left: 0; font-size: 1.2rem; line-height: 1.8rem; }
+/* 狀態顏色:黃 = 主要引擎失敗改用 Google 備援、紅 = 失敗 */
+.lc-ctr.lc-fb { border-left-color: #f9a825; }
+.lc-ctr.lc-err { border-left-color: #e57373; font-style: normal; }
+.lc-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 14px;
+  font-style: normal;
+  vertical-align: middle;
+  color: #1f1f1f;
+  background: #f9a825;
+  opacity: .9;
+}
+.lc-redo {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 3px;
+  font-style: normal;
+  cursor: pointer;
+  user-select: none;
+  opacity: .45;
+}
+.lc-redo:hover { opacity: 1; color: var(--yt-spec-call-to-action, #3ea6ff); }
+/* 分頁開關(聊天室標題列 / 留言列表上方) */
+.lc-tbar { display: flex; justify-content: flex-end; padding: 2px 6px; }
+.lc-tgl {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 4px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  color: var(--yt-spec-text-secondary, #888);
+  border: 1px solid var(--yt-spec-10-percent-layer, rgba(128,128,128,.5));
+}
+.lc-tgl.on { color: #fff; background: #1a73e8; border-color: #1a73e8; }
+/* 有底色的卡片(YouTube 超級留言、會員里程碑):顏色由程式設成原文的文字顏色 */
+.lc-ctr.lc-tint { border-left-color: currentColor; opacity: .95; }
+.lc-ctr.lc-tint.lc-fb { border-left-color: #f9a825; }
+.lc-ctr.lc-tint.lc-err { border-left-color: #e57373; }
+.lc-cbtn.lc-tint { border-color: currentColor; opacity: .8; }
+.lc-tint .lc-redo:hover { color: inherit; }

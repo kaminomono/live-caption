@@ -1,0 +1,80 @@
+// 共用預設設定(background / popup / options / sidepanel 都會載入)
+const LC_DEFAULTS = {
+  // 轉錄服務
+  serverUrl: 'ws://127.0.0.1:8765',
+  autoStart: true,           // 開始字幕時自動啟動服務(需先執行 server\安裝服務啟動器.bat)
+  idleMin: 5,                // 沒有連線幾分鐘後服務自動關閉(釋放 VRAM),0 = 不關閉
+  showConsole: false,        // 自動啟動時顯示服務主控台視窗(除錯用)
+  model: 'large-v3-turbo',
+  computeType: 'auto',       // auto / float16 / int8_float16 / int8(auto:GPU = float16、CPU = int8)
+  language: 'ja',            // auto / ja / zh / en / ko ...
+  dict: '',                  // FWhisperGUI 修正字典名稱(空白 = 不使用)
+  partial: true,             // 說話中先顯示暫定文字
+  previewTranslate: 'auto',  // 暫定文字預覽翻譯:off / auto(Google、本機用原引擎,API、DeepL 改用 Google 免費)/ google
+  haasKeywords: true,        // Haas-JA:把字典熱詞當自訂詞彙
+  context: false,            // 參考前一句(較連貫,但較易幻覺)
+  silenceMs: 600,            // 停頓多久視為一句結束
+  maxSec: 12,                // 單句最長秒數
+  vadThreshold: 0.5,
+
+  // YouTube 影片字幕模式
+  ccMode: true,              // 影片(非直播)有字幕時只翻譯字幕,不聽音訊;人工字幕優先,沒有才用自動字幕
+  ccHideNative: true,        // 字幕模式時隱藏 YouTube 原本的字幕
+
+  // 翻譯
+  translate: true,
+  engine: 'google',          // google / llama 本機 / api 雲端 AI / deepl
+  targetLang: 'zh-TW',
+  llamaUrl: 'http://127.0.0.1:8080',
+  llamaModel: '',
+  llamaAutoStart: false,     // 開始字幕且引擎為本機 llama 時,自動執行啟動指令(8080 已有回應就不重複啟動)
+  llamaCmd: '',              // 啟動指令:bat / ps1 / exe 路徑與參數,例如 E:\llama.cpp\啟動.bat
+  llamaWaitSec: 180,         // 等待模型載入的秒數;載入中且勾「失敗改用 Google」時先用 Google
+  llamaPreset: 'generic',    // generic 通用模型 / hymt 騰訊 HY-MT / sakura Sakura-GalTransl / correct 校正+翻譯(通用模型)
+  useGlossary: true,         // 把字典的翻譯術語表(.terms)帶進翻譯
+  builtinGlossary: true,     // 內建直播 / 遊戲用語表(日→繁中),使用者術語優先
+  shortPhrases: true,        // 常用日文短句直接對照,不呼叫翻譯
+  llamaContext: 3,           // 帶入前幾句當上下文
+  llamaPrompt: '你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。',
+  llamaFallback: true,       // 本機 / API / DeepL 失敗時改用 Google
+  s2tPost: true,             // 目標繁中時,LLM / API / DeepL 輸出再經 OpenCC s2twp(簡轉繁 + 台灣用語)
+
+  // 雲端 AI API(金鑰只存在本機 chrome.storage.local,不會同步)
+  apiProvider: 'openai',     // openai = OpenAI 相容 / claude / gemini 原生
+  apiBase: 'https://api.openai.com/v1',
+  apiKeyOpenai: '', apiModelOpenai: '',
+  apiKeyClaude: '', apiModelClaude: 'claude-haiku-5-5',
+  apiKeyGemini: '', apiModelGemini: '',
+  apiPreset: 'generic',      // generic 翻譯 / correct 校正+翻譯
+  deeplKey: '',
+  skipSameLang: true,
+  // 聊天室 / 留言翻譯(YouTube、TwitCasting、Twitch;與字幕獨立,不用開字幕也能用)
+  chatTr: false,             // 直播聊天室翻譯
+  chatMode: 'auto',          // auto 全部自動翻譯 / button 每則旁邊加「譯」按鈕,點了才翻
+  chatEngine: 'same',        // same 跟字幕相同 / google / llama / api / deepl
+  chatRate: 2,               // 自動模式每秒最多翻幾則;積超過 30 則丟掉舊的
+  commentTr: true,           // 影片留言區每則留言旁加「譯」按鈕        // 原文已是目標語言時不翻譯
+
+  // 顯示
+  overlay: true,
+  showOriginal: true,
+  showTranslation: true,
+  showPartial: true,
+  displayMode: 'float',      // float = 網頁內懸浮框 / pip = 獨立懸浮視窗
+  floatRect: null,           // 懸浮框位置(視窗比例),null = 依影片自動放置
+  pipW: 640, pipH: 170,      // 獨立懸浮視窗大小(關閉時自動記住)
+  fontSize: 26,              // 譯文字級(px),原文為其 75%
+  bgOpacity: 0.55,
+  lines: 2,                  // 同時顯示幾句
+  holdSec: 8,                // 每句停留秒數
+  floatRect2: null,          // 分開模式「譯文」框位置
+  // 字幕樣式
+  layout: 'combined',        // combined 原文與譯文同一框 / split 各自一個懸浮框
+  fontFamily: '',            // 空白 = 預設(Noto Sans TC / 微軟正黑體)
+  srcColor: '#e0e0e0', trColor: '#ffffff', partialColor: '#a0a0a0',
+  outlineColor: '#000000', outlineWidth: 2, bgColor: '#000000', trBold: true
+};
+
+function lcLoad() {
+  return new Promise(r => chrome.storage.local.get(LC_DEFAULTS, r));
+}

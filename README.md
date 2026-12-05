@@ -1,0 +1,158 @@
+# 直播即時字幕（live-caption）v1.10.2
+
+Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取瀏覽器分頁的聲音，交給本機的 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 即時轉成文字，再用 Google 翻譯、本機 llama-server、雲端 AI API 或 DeepL 翻譯成**雙語字幕**，顯示在網頁內懸浮框或獨立懸浮視窗，並在側邊面板保留整場紀錄。YouTube、ツイキャス（TwitCasting）、Twitch 或任何有聲音的分頁都能用；另外也能翻譯直播聊天室與影片留言。
+
+完整功能說明請看 [說明書.txt](說明書.txt)。
+
+<!--
+## 截圖
+
+**雙語字幕懸浮框**：直播畫面上的原文 + 譯文字幕，滑鼠移上去出現拖曳／縮放工具列
+
+![雙語字幕懸浮框](docs/screenshots/overlay.png)
+
+**獨立懸浮視窗**：字幕拖到瀏覽器外、永遠在最上層
+
+![獨立懸浮視窗](docs/screenshots/pip-window.png)
+
+**側邊歷史面板**：整場紀錄，可複製、匯出 SRT / TXT
+
+![側邊歷史面板](docs/screenshots/sidepanel.png)
+
+**聊天室翻譯**：YouTube 直播聊天室的譯文顯示在原文下方
+
+![聊天室翻譯](docs/screenshots/chat-translate.png)
+
+**設定頁**：轉錄模型、翻譯引擎、字幕樣式、修正字典
+
+![設定頁](docs/screenshots/options.png)
+-->
+
+## 架構
+
+```
+[擴充功能] 分頁音訊 → 16kHz PCM ──WebSocket──> [server/live_caption_server.py]
+                                                  VAD 斷句 → faster-whisper → 修正字典
+[擴充功能] <── 原文 ──┘ → 翻譯 → 字幕懸浮框 / 獨立懸浮視窗 + 側邊歷史
+```
+
+按「開始字幕」時，擴充功能透過 Native Messaging（`server/native_host.py`）在背景啟動本機字幕服務；停止字幕並閒置設定的分鐘數後，服務自動結束以釋放 VRAM。
+
+## 系統需求
+
+- Windows 10 / 11（字幕服務與啟動器為 Windows 批次檔）
+- Chrome / Edge / Brave 116 以上
+- Python 3.9 以上（沒有的話安裝程式會用 winget 安裝 Python 3.12）
+- 建議有 NVIDIA 顯示卡（CUDA 12）；沒有也能用 CPU 模式執行較小的模型
+
+## 安裝
+
+1. 下載本專案（`git clone` 或 GitHub 上的 Code → Download ZIP 後解壓縮）
+2. 執行 `server\安裝服務啟動器.bat`
+   - 自動建立 Python 虛擬環境（`%LOCALAPPDATA%\FWhisperGUI\venv`），安裝 faster-whisper、OpenCC、websockets，有 NVIDIA 顯示卡時安裝 CUDA 12 cuBLAS / cuDNN
+   - 把服務啟動器註冊到 Chrome / Edge / Brave（HKCU，不需系統管理員）
+   - 可選擇安裝 Haas-JA 日文辨識引擎（speech.cpp，模型約 660MB）
+3. 開啟擴充功能頁：Chrome `chrome://extensions`／Edge `edge://extensions`／Brave `brave://extensions`
+4. 開啟右上角「開發人員模式」→「載入未封裝項目」→ 選擇本資料夾
+   - `manifest.json` 內有固定的 `key`，擴充功能 ID 固定為 `efeljjlegdfikapgachmioecgbpkappp`，啟動器只允許這個 ID 呼叫
+5. 開擴充功能「設定」→ 確認「服務狀態」，選擇模型、語言與翻譯引擎
+
+**移動資料夾後要重跑一次 `server\安裝服務啟動器.bat`**。不想自動啟動服務時，可改成手動執行 `server\啟動字幕服務.bat`；移除啟動器請執行 `server\移除服務啟動器.bat`。
+
+更新：覆蓋檔案後在擴充功能卡片上按「重新載入」（↻），再重新整理已開啟的直播分頁。
+
+## 使用
+
+| 快捷鍵 | 功能 |
+|---|---|
+| Alt+Shift+C | 開始 / 停止目前分頁的即時字幕 |
+| Alt+Shift+V | 顯示 / 隱藏字幕懸浮框（轉錄不中斷） |
+| Alt+Shift+P | 開啟獨立懸浮視窗（需在直播分頁上按） |
+
+也可以點工具列圖示 →「開始字幕」。第一次會啟動服務並載入模型（數秒～數十秒），狀態變成「就緒」後開始出字。
+
+## 功能一覽
+
+- **即時雙語字幕**：說話中先顯示暫定文字與預覽翻譯，說完約 1～2 秒出現正式字幕
+- **字幕顯示**：網頁內懸浮框（可拖曳、縮放、原文 / 譯文分開兩框）或獨立懸浮視窗（Document Picture-in-Picture，可拖到瀏覽器外）；字型、顏色、描邊、背景可自訂
+- **YouTube 影片字幕模式**：影片有字幕時直接翻譯字幕軌，依影片時間同步顯示，不必跑 Whisper；自動字幕會重組成完整句子
+- **轉錄模型**：Whisper small～large-v3、large-v3-turbo，日文專用 kotoba-whisper-v2.0、Haas-JA
+- **翻譯引擎**：Google 翻譯（免設定）、本機 llama-server（HY-MT、Sakura、PLaMo 3、Qwen3 等提示詞預設）、雲端 AI API（OpenAI 相容 / Claude / Gemini）、DeepL API
+- **校正 + 翻譯**：LLM 一次完成 Whisper 錯字修正與翻譯
+- **修正字典與翻譯術語表**：替換 / 正規式 / 熱詞，固定人名與梗的譯法；內建約 50 個日文直播用語
+- **簡轉繁後處理**：OpenCC s2twp 轉成繁體與台灣用語
+- **聊天室 / 留言翻譯**：YouTube 直播聊天室與影片留言、TwitCasting 留言、Twitch 聊天室與回放留言
+- **側邊歷史面板**：整場紀錄，點一句可複製，可匯出 SRT / TXT
+- **自動啟動本地 AI**：需要時自動啟動 llama-server，閒置後自動關閉
+
+## 專案結構
+
+```
+├─ manifest.json / background.js   主程式（擷取控制、服務啟動、翻譯、歷史）
+├─ offscreen.html / offscreen.js   擷取分頁音訊並傳給服務
+├─ pcm-worklet.js                  降頻為 16kHz 單聲道
+├─ content.js / content.css        字幕懸浮框 / 獨立懸浮視窗
+├─ popup.* / sidepanel.*           工具列選單、歷史面板
+├─ options.* / srv.js / dict-editor.js  設定頁、服務連線、修正字典編輯器
+├─ defaults.js                     預設設定
+├─ glossary-data.js                內建直播用語與常用短句
+├─ yt-hook.js / yt-cc.js           YouTube 影片字幕模式
+├─ chat-tr.js / chat-tr.css        聊天室 / 影片留言翻譯
+├─ icons/                          圖示
+├─ server/
+│  ├─ live_caption_server.py       轉錄服務（WebSocket）
+│  ├─ native_host.py / .bat        服務啟動器（由瀏覽器透過 Native Messaging 呼叫）
+│  ├─ setup_env.py                 環境檢查與套件安裝
+│  ├─ install_host.py              註冊啟動器
+│  ├─ server_config.json           服務設定（連接埠、預設模型、裝置、精度…）
+│  ├─ 安裝服務啟動器.bat           安裝 / 修復環境 + 註冊啟動器
+│  ├─ 啟動字幕服務.bat             手動啟動服務
+│  └─ 移除服務啟動器.bat           移除啟動器
+└─ 說明書.txt                      完整使用說明
+```
+
+## 隱私與注意事項
+
+- 語音辨識全部在本機執行，音訊不會上傳
+- 翻譯引擎選 Google 翻譯、雲端 AI API 或 DeepL 時，**辨識出的文字**會傳送到該服務；雲端 API 依用量計費
+- API Key 只存在本機瀏覽器（`chrome.storage.local`），不會同步
+- 字幕服務只監聽 `127.0.0.1`，並拒絕一般網頁的連線
+- Google 翻譯使用的是免費端點，請求太多可能被暫時封鎖（已內建頻率保護）
+
+## 授權
+
+本專案程式碼以 [MIT](LICENSE) 授權釋出。
+
+本專案**沒有內附**任何第三方函式庫、執行檔或模型；以下元件由安裝程式或使用者自行下載，各自依其原授權使用：
+
+| 元件 | 用途 | 授權 |
+|---|---|---|
+| [faster-whisper](https://github.com/SYSTRAN/faster-whisper) | 語音辨識 | MIT |
+| [CTranslate2](https://github.com/OpenNMT/CTranslate2) | faster-whisper 推論引擎 | MIT |
+| [OpenCC](https://github.com/BYVoid/OpenCC) | 簡轉繁 | Apache-2.0 |
+| [websockets](https://github.com/python-websockets/websockets) | 字幕服務連線 | BSD-3-Clause |
+| NVIDIA cuBLAS / cuDNN | GPU 加速（pip 套件） | NVIDIA 軟體授權 |
+| [speech.cpp](https://github.com/nyosegawa/speech.cpp) | Haas-JA 執行環境（選用） | MIT |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | 本機翻譯 llama-server（選用，使用者自行安裝） | MIT |
+
+**模型**（首次使用時自動下載，或由使用者自行下載）：
+
+| 模型 | 授權 |
+|---|---|
+| [Whisper](https://github.com/openai/whisper)（faster-whisper 轉換版，含 large-v3-turbo） | MIT |
+| [kotoba-whisper-v2.0](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-faster) | MIT |
+| [Haas-ja-v1.0](https://huggingface.co/third-intelligence/Haas-ja-v1.0) | Apache-2.0 |
+| [Qwen3](https://huggingface.co/Qwen/Qwen3-8B) | Apache-2.0 |
+| [HY-MT1.5](https://huggingface.co/tencent/HY-MT1.5-7B)（騰訊） | 依模型頁面的騰訊授權條款 |
+| [PLaMo 3 Translate](https://huggingface.co/pfnet/plamo-3-translate) | 依模型頁面的 PLaMo 授權條款 |
+| [Sakura-GalTransl-7B](https://huggingface.co/SakuraLLM/Sakura-GalTransl-7B-v3.7) | CC BY-NC-SA 4.0（**禁止商業使用**） |
+
+使用各翻譯服務（Google 翻譯、OpenAI、Anthropic、Google Gemini、DeepL 等）時，請遵守各服務的使用條款。本專案與上述專案及服務均無隸屬關係。
+
+## 參考來源與致謝
+
+以下做法參考了其他專案的設計構想與實測報告，程式碼與內建資料皆為本專案自行撰寫，未沿用原專案的原始碼：
+
+| 功能 | 參考來源 | 原專案授權 |
+|---|---|---|
+| 採用 Kotoba-Whisper / Haas-JA、暫定文字的 LocalAgreement、常用短句對照、內建直播用語、幻覺過濾、推論資源限制 | [VocaLume](https://github.com/clark970417-eng/VocaLume)（Clark） | VocaLume Noncommercial License 1.0 |

@@ -1,0 +1,991 @@
+// 直播即時字幕 - background service worker
+// 流程:popup/快捷鍵 → 取得分頁音訊 streamId → offscreen 文件擷取並經 WebSocket 傳給本機服務
+//       → 服務回傳 partial/final → 這裡負責翻譯、保存歷史、轉發給內容腳本與側邊面板
+importScripts('defaults.js', 'glossary-data.js');
+
+const HIST_MAX = 3000;
+let state = { tabId: null, status: 'idle', text: '', startedAt: 0 };
+let ctxLines = [];   // llama 翻譯用的上下文 [{src, tr}]
+
+// ---------- 狀態 ----------
+async function loadState() {
+  const s = await chrome.storage.session.get('lcState');
+  if (s.lcState) state = s.lcState;
+}
+async function setState(patch) {
+  await ready;
+  state = { ...state, ...patch };
+  await chrome.storage.session.set({ lcState: state });
+  const on = state.status === 'running' || state.status === 'connecting';
+  chrome.action.setBadgeText({ text: on ? (state.status === 'running' ? 'ON' : '…') : '' });
+  chrome.action.setBadgeBackgroundColor({ color: state.status === 'error' ? '#c62828' : '#2e7d32' });
+  broadcast({ type: 'state', state });
+}
+const ready = loadState();   // service worker 重新喚醒時先還原狀態
+
+function broadcast(msg) {
+  chrome.runtime.sendMessage(msg).catch(() => {});
+  if (state.tabId != null) chrome.tabs.sendMessage(state.tabId, msg).catch(() => {});
+}
+
+// ---------- offscreen ----------
+async function hasOffscreen() {
+  if (chrome.runtime.getContexts) {
+    const c = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
+    return c.length > 0;
+  }
+  return false;
+}
+async function ensureOffscreen() {
+  if (await hasOffscreen()) return;
+  await chrome.offscreen.createDocument({
+    url: 'offscreen.html',
+    reasons: ['USER_MEDIA'],
+    justification: '擷取分頁音訊以產生即時字幕'
+  });
+}
+async function closeOffscreen() {
+  if (await hasOffscreen()) await chrome.offscreen.closeDocument().catch(() => {});
+}
+
+// ---------- 字幕服務(Native Messaging 啟動器) ----------
+const NATIVE_HOST = 'com.livecaption.server';
+const SERVER_VERSION = '1.5.1';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
+
+function nativeCmd(msg) {
+  return new Promise(res => {
+    chrome.runtime.sendNativeMessage(NATIVE_HOST, msg, r => {
+      const err = chrome.runtime.lastError;
+      if (err) {
+        const m = /not found|not exist|forbidden/i.test(err.message)
+          ? '尚未安裝服務啟動器:請執行 server\\安裝服務啟動器.bat(或手動開 啟動字幕服務.bat)'
+          : '服務啟動器錯誤:' + err.message;
+        res({ ok: false, error: m, missing: /not found|not exist/i.test(err.message) });
+      } else res(r || { ok: false, error: '服務啟動器沒有回應' });
+    });
+  });
+}
+
+// 讀取服務的 hello(含版本);服務沒開回傳 null
+function probeServer(url, timeout = 1500) {
+  return new Promise(res => {
+    let ws;
+    try { ws = new WebSocket(url); } catch { return res(null); }
+    const to = setTimeout(() => { try { ws.close(); } catch {} res(null); }, timeout);
+    ws.onmessage = e => { clearTimeout(to); try { ws.close(); } catch {} try { res(JSON.parse(e.data)); } catch { res(null); } };
+    ws.onerror = () => { clearTimeout(to); res(null); };
+  });
+}
+
+async function ensureServer(set) {
+  set = set || await lcLoad();
+  // 執行中的是舊版服務(擴充功能更新後沒重啟)→ 先關閉,再由啟動器用新版重新啟動
+  const h = await probeServer(set.serverUrl);
+  if (h && h.version !== SERVER_VERSION) {
+    await setState({ text: `字幕服務是舊版(${h.version || '1.4.0 以前'}),重新啟動中…` });
+    await wsCommand(set.serverUrl, { type: 'shutdown' });
+    for (let i = 0; i < 20 && await probeServer(set.serverUrl, 500); i++) await new Promise(r => setTimeout(r, 300));
+  }
+  return nativeCmd({ cmd: 'start', idle_min: set.idleMin, show_console: set.showConsole });
+}
+
+// ---------- 本地 AI(llama-server)自動啟動 ----------
+let llamaReady = null;      // 檢查 / 啟動中的 Promise;完成後設回 null
+let llamaLaunching = false; // 擴充功能剛啟動 llama-server、還沒就緒;只有這段期間翻譯才改用 Google
+const llamaBase = set => set.llamaUrl.replace(/\/+$/, '');
+const llamaPort = set => { try { const u = new URL(set.llamaUrl); return Number(u.port) || (u.protocol === 'https:' ? 443 : 80); } catch { return 8080; } };
+
+// 'ok' 可以翻譯 / 'loading' 有回應但模型載入中 / 'down' 沒有回應
+// router 模式在模型第一次被請求前 /health 會回 503,但 /v1/models 正常:這種情況視為可用(翻譯時才載入模型)
+async function llamaHealth(set) {
+  const get = async path => {
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), 2000);
+    try { return await fetch(llamaBase(set) + path, { signal: ctl.signal }); } finally { clearTimeout(to); }
+  };
+  let r;
+  try { r = await get('/health'); } catch { return 'down'; }
+  if (r.ok) return 'ok';
+  try { if ((await get('/v1/models')).ok) return 'ok'; } catch {}
+  return r.status === 503 ? 'loading' : 'ok';   // 沒有 /health 的相容伺服器視為可用
+}
+
+function ensureLlama(set) {
+  if (llamaReady) return llamaReady;
+  llamaReady = (async () => {
+    let h = await llamaHealth(set);
+    // 已經在執行(不論是不是我們開的):不擋翻譯,模型若還在載入就讓請求自己等或逾時
+    if (h !== 'down') return { ok: true, text: h === 'ok' ? '本地 AI 已在執行' : '本地 AI 已在執行(模型載入中)' };
+    if (!set.llamaCmd.trim()) return { ok: false, error: '尚未設定本地 AI 的啟動指令(設定 → 翻譯)' };
+    const r = await nativeCmd({ cmd: 'llama_start', cmdline: set.llamaCmd.trim(), port: llamaPort(set) });
+    if (!r.ok) return r;
+    llamaLaunching = true;
+    broadcast({ type: 'notice', text: '本地 AI 啟動中,模型載入完成前' + (set.llamaFallback ? '先用 Google 翻譯' : '翻譯會稍候') });
+    const t0 = Date.now(), wait = Math.max(10, Number(set.llamaWaitSec) || 180) * 1000;
+    while (Date.now() - t0 < wait) {
+      await new Promise(r => setTimeout(r, 1500));
+      h = await llamaHealth(set);
+      if (h === 'ok') {
+        broadcast({ type: 'notice', text: '本地 AI 已就緒' });
+        return { ok: true, text: `本地 AI 已就緒(${Math.round((Date.now() - t0) / 1000)} 秒)` };
+      }
+    }
+    return { ok: false, error: `本地 AI 等待 ${Math.round(wait / 1000)} 秒仍未就緒,請查看最小化的視窗` };
+  })();
+  llamaReady.then(r => { if (!r.ok) broadcast({ type: 'notice', text: r.error }); })
+    .finally(() => { llamaReady = null; llamaLaunching = false; });
+  return llamaReady;
+}
+
+const llamaWanted = set => set.translate && set.engine === 'llama' && set.llamaAutoStart;
+
+// 停止字幕後閒置 idleMin 分鐘,關閉由擴充功能啟動的本地 AI(啟動器只關閉自己記錄的行程)
+async function scheduleLlamaIdle() {
+  const set = await lcLoad();
+  if (!set.llamaAutoStart || !(set.idleMin > 0)) return;
+  chrome.alarms.create('llamaIdle', { delayInMinutes: Math.max(0.5, Number(set.idleMin)) });
+}
+chrome.alarms.onAlarm.addListener(async a => {
+  if (a.name !== 'llamaIdle') return;
+  await ready;
+  if (state.status !== 'idle' && state.status !== 'error') return;
+  const set = await lcLoad();
+  nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) });
+});
+
+// 用 WebSocket 對服務送一個指令(關閉服務等)
+function wsCommand(url, msg, timeout = 3000) {
+  return new Promise(res => {
+    let ws;
+    try { ws = new WebSocket(url); } catch (e) { return res({ ok: false, error: e.message }); }
+    const to = setTimeout(() => { try { ws.close(); } catch {} res({ ok: false, error: '逾時' }); }, timeout);
+    ws.onopen = () => ws.send(JSON.stringify(msg));
+    ws.onmessage = e => {
+      const m = JSON.parse(e.data);
+      if (m.type === 'hello') return;
+      clearTimeout(to); ws.close(); res({ ok: true, ...m });
+    };
+    ws.onerror = () => { clearTimeout(to); res({ ok: false, error: '無法連線字幕服務' }); };
+  });
+}
+
+// ---------- 開始 / 停止 ----------
+async function start(tabId) {
+  if (state.status !== 'idle' && state.status !== 'error') await stop();
+  const tab = await chrome.tabs.get(tabId);
+  if (!/^https?:/.test(tab.url || '')) throw new Error('此分頁無法擷取(僅支援一般網頁)');
+  const set = await lcLoad();
+  ctxLines = [];
+  Object.assign(pv, { last: '', doneId: 0 }); pv.seq++;   // 新的工作階段,編號從 1 重新開始
+  await chrome.storage.session.set({ ['hist_' + tabId]: [] });
+  await setState({ tabId, status: 'connecting', mode: 'audio', text: '連線字幕服務中…', startedAt: Date.now(), title: tab.title || '' });
+  chrome.alarms.clear('llamaIdle');
+  if (llamaWanted(set)) ensureLlama(set);     // 不等待:字幕先開始,載入完成前依設定改用 Google 或稍候
+  // YouTube 影片(非直播)有字幕:只翻譯字幕,不擷取音訊、不跑 Whisper
+  if (set.ccMode && isYouTubeWatch(tab.url) && await tryCC(tab, set)) return;
+  await setState({ mode: 'audio' });
+  if (set.autoStart) {
+    await setState({ text: '啟動字幕服務中…(首次約需 5~10 秒)' });
+    const r = await ensureServer(set);
+    if (!r.ok) broadcast({ type: 'notice', text: r.error });
+  }
+  // streamId 數秒內未使用就會失效,所以在服務啟動之後才取得
+  const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] }).catch(() => {});
+  await chrome.scripting.insertCSS({ target: { tabId }, files: ['content.css'] }).catch(() => {});
+  await ensureOffscreen();
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'start', streamId, settings: set });
+}
+
+// ---------- YouTube 字幕模式 ----------
+const isYouTubeWatch = url => /^https:\/\/(www|m)\.youtube\.com\/watch/.test(url || '');
+
+// 人工字幕優先,沒有才用自動字幕;語言設成「自動」時選第一個不是目標語言的字幕軌
+function pickTrack(tracks, set) {
+  const base = l => (l || '').toLowerCase().split('-')[0];
+  const src = set.language === 'auto' ? null : set.language;
+  const ok = t => src ? base(t.lang) === src : base(t.lang) !== base(set.targetLang);
+  const manual = tracks.filter(t => t.kind !== 'asr' && ok(t));
+  const asr = tracks.filter(t => t.kind === 'asr' && ok(t));
+  return manual[0] || asr[0] || null;
+}
+
+async function tryCC(tab, set) {
+  const tabId = tab.id;
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['yt-hook.js'], world: 'MAIN' }).catch(() => {});
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js', 'yt-cc.js'] }).catch(() => {});
+  await chrome.scripting.insertCSS({ target: { tabId }, files: ['content.css'] }).catch(() => {});
+  const info = await chrome.tabs.sendMessage(tabId, { type: 'ccProbe' }).catch(() => null);
+  if (!info || !info.ok || info.isLive) return false;            // 直播或讀不到播放器 → 聽音訊
+  const track = pickTrack(info.tracks || [], set);
+  if (!track) return false;                                       // 沒有可用字幕 → 聽音訊
+  const label = `${track.kind === 'asr' ? '自動字幕' : '人工字幕'}(${track.name || track.lang})`;
+  await setState({ text: `讀取${label}中…` });
+  const r = await chrome.tabs.sendMessage(tabId, { type: 'ccStart', videoId: info.videoId, lang: track.lang, kind: track.kind })
+    .catch(e => ({ ok: false, error: e.message }));
+  if (!r || !r.ok) {
+    broadcast({ type: 'notice', text: `字幕讀取失敗,改用音訊辨識:${r && r.error || ''}` });
+    return false;
+  }
+  ccLang = (track.lang || '').toLowerCase().split('-')[0];
+  await chrome.storage.session.set({ ['hist_' + tabId]: [] });
+  await setState({ status: 'running', mode: 'cc', title: info.title || tab.title || '', startedAt: Date.now(),
+                   text: `字幕模式:${label},共 ${r.count} 句(不使用音訊辨識)` });
+  // 本機模型 / API 的簡轉繁需要字幕服務的 OpenCC;只啟動服務,不載入 Whisper
+  if (set.autoStart && set.s2tPost && set.engine !== 'google' && set.targetLang === 'zh-TW') ensureServer(set).catch(() => {});
+  return true;
+}
+let ccLang = '';
+
+// 字幕模式批次翻譯:每句帶入前幾句(影片順序)當上下文;結果也寫進歷史紀錄
+async function ccTranslate(m, tabId) {
+  if (state.mode !== 'cc' || state.tabId !== tabId || state.status !== 'running') return { stop: true };
+  const set = await lcLoad();
+  const lang = ccLang || null;
+  const saved = ctxLines;
+  const results = [];
+  try {
+    for (const it of m.items) {
+      ctxLines = it.prev || [];
+      let r = null, err = '';
+      try { r = await translate(it.text, lang, set); } catch (e) { err = e.message; }
+      const tr = r && r.tr || '', fix = r && r.fix || '';
+      if (r && r.warn) err = r.warn;
+      results.push({ id: it.id, tr, fix, err });
+      const entry = { id: it.id, t: Date.now(), start: it.start, end: it.end, text: it.text, lang, tr, fix, err, vt: true };
+      await histUpdate(tabId, h => { if (!h.some(x => x.id === it.id)) h.push(entry); });
+      chrome.runtime.sendMessage({ type: 'cc-entry', entry }).catch(() => {});
+    }
+  } finally { ctxLines = saved; }
+  return { results };
+}
+
+async function stop(reason) {
+  if (state.mode === 'cc' && state.tabId != null) chrome.tabs.sendMessage(state.tabId, { type: 'ccStop' }).catch(() => {});
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop' }).catch(() => {});
+  await new Promise(r => setTimeout(r, 150));
+  await closeOffscreen();
+  const tabId = state.tabId;
+  await setState({ status: 'idle', text: reason || '已停止' });
+  if (tabId != null) chrome.tabs.sendMessage(tabId, { type: 'partial', text: '' }).catch(() => {});
+  scheduleLlamaIdle();
+}
+
+// ---------- 翻譯 ----------
+const GT_LANG = { zh: 'zh-CN', yue: 'zh-TW', he: 'iw', jw: 'jv' };
+
+function sameLang(src, target) {
+  if (!src) return false;
+  const t = target.toLowerCase().split('-')[0];
+  if (src === 'yue') return t === 'zh';
+  return src === t;
+}
+
+// Google 免費端點沒有正式額度,短時間太多請求會被暫時封鎖(HTTP 429)
+// 所有 Google 請求(字幕、聊天室、備援)共用:每次至少間隔 GT_GAP 毫秒;被封鎖後冷卻 GT_COOL 毫秒,期間聊天室不送
+const GT_GAP = 300, GT_COOL = 60000;
+let gtChain = Promise.resolve(), gtLast = 0, gtCoolUntil = 0;
+const gtCooling = () => Math.max(0, Math.ceil((gtCoolUntil - Date.now()) / 1000));
+
+async function googleTranslate(text, target, src, chat) {
+  if (chat && gtCooling()) throw new Error(`Google 暫時限制請求,約 ${gtCooling()} 秒後恢復`);
+  // 排隊取得發送時間
+  const slot = gtChain.then(async () => {
+    const wait = gtLast + GT_GAP - Date.now();
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    gtLast = Date.now();
+  });
+  gtChain = slot.catch(() => {});
+  await slot;
+  const sl = src ? (GT_LANG[src] || src) : 'auto';
+  const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&dt=t'
+    + '&sl=' + encodeURIComponent(sl) + '&tl=' + encodeURIComponent(target) + '&q=' + encodeURIComponent(text);
+  const r = await fetch(url);
+  if (r.status === 429 || r.status === 503) {
+    gtCoolUntil = Date.now() + GT_COOL;
+    broadcast({ type: 'notice', text: 'Google 翻譯暫時限制請求,聊天室翻譯暫停 60 秒' });
+    throw new Error(`Google 暫時限制請求(HTTP ${r.status}),約 60 秒後恢復`);
+  }
+  if (!r.ok) throw new Error('Google 翻譯 HTTP ' + r.status);
+  const j = await r.json();
+  return (j[0] || []).map(x => x[0]).join('').trim();
+}
+
+// ---------- 本機 llama-server ----------
+// 字幕服務會在字典 / 術語表變更時推送:terms = 翻譯術語表 [{src,dst,note}],names = 已知專有名詞
+let glossary = { terms: [], names: [] };
+chrome.storage.session.get('lcGlossary').then(r => { if (r.lcGlossary) glossary = r.lcGlossary; });
+
+// PLaMo 的語言代碼(Whisper 的 zh 已轉繁體,當成 zh-hant)
+const PLAMO_LANG = { 'zh-TW': 'zh-hant', 'zh-CN': 'zh-hans', zh: 'zh-hant', yue: 'zh-hant', ja: 'ja', en: 'en', ko: 'ko' };
+const HY_LANG = { 'zh-TW': '繁体中文', 'zh-CN': '中文', ja: '日语', en: '英语', ko: '韩语' };
+const EN_LANG = { 'zh-TW': 'Traditional Chinese', 'zh-CN': 'Chinese', ja: 'Japanese', en: 'English', ko: 'Korean' };
+const SAKURA_SYS = '你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，并联系上下文正确使用人称代词，注意不要混淆使役态和被动态的主语和宾语，不要擅自添加原文中没有的特殊符号，也不要擅自增加或减少换行。';
+
+// 長詞先比對,短詞若只是長詞的一部分就不重複帶入
+const BUILTIN_BY_LEN = [...LC_BUILTIN_TERMS].sort((a, b) => b[0].length - a[0].length);
+
+function hitTerms(text, set, lang) {
+  // 只帶入這一句實際出現的術語,提示詞才不會越來越長;使用者術語優先,內建直播用語補在後面
+  const out = set.useGlossary ? glossary.terms.filter(t => t.src && text.includes(t.src)) : [];
+  if (set.builtinGlossary && (lang === 'ja' || (!lang && set.language === 'ja')) && set.targetLang === 'zh-TW') {
+    for (const [src, dst, note] of BUILTIN_BY_LEN) {
+      // 較長的詞已命中時略過其中的短詞(例:歌枠 命中就不再加 枠)
+      if (text.includes(src) && !out.some(t => t.src === src || t.src.includes(src))) out.push({ src, dst, note });
+    }
+  }
+  return out.slice(0, 20);
+}
+
+// 依預設組出 messages 與推論參數(格式依各模型官方說明)
+function buildPrompt(text, lang, set) {
+  const n = Math.max(0, set.llamaContext | 0);
+  const prev = n ? ctxLines.slice(-n) : [];   // slice(-0) 會取全部,0 句要明確給空陣列
+  const terms = hitTerms(text, set, lang);
+  const tl = set.targetLang;
+
+  if (set.llamaPreset === 'plamo') {
+    // PLaMo 3 Translate:不用提示詞,選項放 chat_template_kwargs;前文以 user(原文)/ assistant(譯文)交替傳入
+    const msgs = [];
+    for (const p of prev) if (p.src && p.tr) msgs.push({ role: 'user', content: p.src }, { role: 'assistant', content: p.tr });
+    msgs.push({ role: 'user', content: text });
+    const kwargs = { target_lang: PLAMO_LANG[tl] || tl };
+    if (lang && PLAMO_LANG[lang]) kwargs.source_lang = PLAMO_LANG[lang];
+    if (terms.length) kwargs.glossary = terms.map(t => ({ source: t.src, target: t.dst }));
+    if (tl === 'ja') kwargs.form = 'plain';
+    return { messages: msgs, kwargs, stop: ['<|plamo:tag|>', '<|plamo:bos|>'],
+             params: { temperature: 0, presence_penalty: 0, frequency_penalty: 0 } };
+  }
+
+  if (set.llamaPreset === 'hymt') {
+    // HY-MT:沒有 system prompt;術語干預 + 上下文翻譯 + 翻譯指令
+    let u = '';
+    if (terms.length) u += '参考下面的翻译：\n' + terms.map(t => `${t.src} 翻译成 ${t.dst}`).join('\n') + '\n\n';
+    const zh = tl.startsWith('zh') || lang === 'zh' || lang === 'yue';
+    if (prev.length) {
+      u += prev.map(p => p.src).join('\n') + '\n'
+        + (zh ? `参考上面的信息，把下面的文本翻译成${HY_LANG[tl] || tl}，注意不需要翻译上文，也不要额外解释：\n`
+              : `Using the information above as context, translate the following segment into ${EN_LANG[tl] || tl}. Do not translate the context and do not add explanations.\n\n`);
+    } else {
+      u += zh ? `将以下文本翻译为${HY_LANG[tl] || tl}，注意只需要输出翻译后的结果，不要额外解释：\n`
+              : `Translate the following segment into ${EN_LANG[tl] || tl}, without additional explanation.\n\n`;
+    }
+    u += text;
+    return { messages: [{ role: 'user', content: u }], params: { temperature: 0.7, top_p: 0.6, top_k: 20, repeat_penalty: 1.05, presence_penalty: 0 } };
+  }
+
+  if (set.llamaPreset === 'sakura') {
+    // Sakura-GalTransl:官方 system prompt;歷史翻譯 + 術語表(src->dst #備註)+ 指令
+    let u = '';
+    if (prev.length) u += '历史翻译：' + prev.map(p => p.tr).join('\n') + '\n';
+    u += '参考以下术语表（可为空，格式为src->dst #备注）：\n'
+      + terms.map(t => `${t.src}->${t.dst}` + (t.note ? ` #${t.note}` : '')).join('\n') + '\n';
+    u += '根据以上术语表的对应关系和备注，结合历史剧情和上下文，将下面的文本从日文翻译成简体中文：\n' + text;
+    return { messages: [{ role: 'system', content: SAKURA_SYS }, { role: 'user', content: u }],
+             params: { temperature: 0.3, top_p: 0.8 } };
+  }
+
+  if (set.llamaPreset === 'correct') {
+    // 校正+翻譯:通用模型修正語音辨識錯字,同時翻譯;輸出 JSON
+    const names = set.useGlossary ? [...new Set([...glossary.names, ...glossary.terms.map(t => t.src)])].slice(0, 80) : [];
+    const sys = '你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n'
+      + '1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n'
+      + `2. tr:把修正後的句子翻譯成自然口語的${HY_LANG[tl] === '繁体中文' ? '台灣繁體中文' : (EN_LANG[tl] || tl)}。` + (set.llamaPrompt ? '\n翻譯風格補充:' + set.llamaPrompt : '') + '\n'
+      + '只輸出 JSON:{"fix":"…","tr":"…"}';
+    let u = '';
+    if (names.length) u += '【已知專有名詞】' + names.join('、') + '\n';
+    if (terms.length) u += '【譯名對照】' + terms.map(t => `${t.src}=${t.dst}`).join('、') + '\n';
+    if (prev.length) u += '【前文】\n' + prev.map(p => `${p.src} → ${p.tr}`).join('\n') + '\n';
+    u += '【辨識結果】' + text;
+    return {
+      messages: [{ role: 'system', content: sys }, { role: 'user', content: u }],
+      params: { temperature: 0.2 },
+      json: true
+    };
+  }
+
+  // 通用模型(原本的方式)+ 術語
+  let u = '';
+  if (terms.length) u += '【譯名對照,請照用】\n' + terms.map(t => `${t.src} → ${t.dst}`).join('\n') + '\n\n';
+  if (prev.length) u += '【前文(僅供參考,不要翻譯)】\n' + prev.map(p => `${p.src}\n→ ${p.tr}`).join('\n') + '\n\n';
+  u += '【請翻譯這一句】\n' + text;
+  return { messages: [{ role: 'system', content: set.llamaPrompt + `\n目標語言:${tl}` }, { role: 'user', content: u }],
+           params: { temperature: 0.3 } };
+}
+
+async function llamaCall(p, set) {
+  if (llamaLaunching && llamaReady) {
+    // 擴充功能剛啟動的本地 AI 還沒就緒:可改用 Google 時直接失敗交給後援,否則等它就緒
+    if (set.llamaFallback) throw new Error('本地 AI 啟動中');
+    await llamaReady;
+  }
+  const base = set.llamaUrl.replace(/\/+$/, '');
+  const body = { messages: p.messages, max_tokens: 300, stream: false, ...p.params,
+                 chat_template_kwargs: p.kwargs || { enable_thinking: false } };
+  if (p.stop) body.stop = p.stop;
+  if (p.json) body.response_format = { type: 'json_object', schema: {
+    type: 'object', properties: { fix: { type: 'string' }, tr: { type: 'string' } }, required: ['fix', 'tr'] } };
+  if (set.llamaModel) body.model = set.llamaModel;
+  const ctl = new AbortController();
+  // 字幕要即時,15 秒沒回就放棄;聊天室不趕時間,且常排在字幕後面,放寬到 30 秒
+  const sec = set.__chat ? 30 : 15;
+  const to = setTimeout(() => ctl.abort(), sec * 1000);
+  try {
+    let r;
+    try {
+      r = await fetch(base + '/v1/chat/completions', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body), signal: ctl.signal
+      });
+    } catch (e) {
+      if (e.name === 'AbortError') throw new Error(`逾時(${sec} 秒沒有回應)`);
+      throw new Error('無法連線 llama-server');
+    }
+    if (!r.ok) throw new Error('llama-server HTTP ' + r.status + ' ' + (await r.text()).slice(0, 120));
+    const j = await r.json();
+    return (j.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+  } finally { clearTimeout(to); }
+}
+
+const cleanTr = s => s.replace(/^【?譯文】?[:：]?\s*/, '').replace(/^["「『]|["」』]$/g, '').trim();
+
+// 簡轉繁:交給字幕服務的 OpenCC(s2twp)
+async function toTrad(text, set) {
+  const r = await wsCommand(set.serverUrl, { type: 'convert', text, lang: 'zh' }, 2000);
+  return r.ok && r.text ? r.text : text;
+}
+
+function parseLLM(out, p, text) {
+  if (p.json) {
+    let o = null;
+    try { o = JSON.parse(out); } catch { const m = out.match(/\{[\s\S]*\}/); if (m) try { o = JSON.parse(m[0]); } catch {} }
+    if (!o || typeof o.tr !== 'string') throw new Error('校正模式回傳格式錯誤');
+    const fix = (o.fix || '').trim();
+    return { tr: cleanTr(o.tr), fix: fix && fix !== text ? fix : '' };
+  }
+  const tr = cleanTr(out);
+  if (!tr) throw new Error('模型回傳空白');
+  return { tr };
+}
+
+async function llamaTranslate(text, lang, set) {
+  if (set.llamaPreset === 'sakura' && lang && lang !== 'ja') throw new Error('Sakura 只支援日文原文');
+  const p = buildPrompt(text, lang, set);
+  const r = parseLLM(await llamaCall(p, set), p, text);
+  // Sakura 一律輸出簡體,不論後處理開關都要轉
+  if (set.llamaPreset === 'sakura' && set.targetLang === 'zh-TW' && !set.s2tPost) r.tr = await toTrad(r.tr, set);
+  return r;
+}
+
+// ---------- 雲端 AI API ----------
+async function fetchJSON(url, opt, timeout = 15000) {
+  const ctl = new AbortController();
+  const to = setTimeout(() => ctl.abort(), timeout);
+  try {
+    const r = await fetch(url, { ...opt, signal: ctl.signal });
+    const txt = await r.text();
+    let j = null; try { j = JSON.parse(txt); } catch {}
+    if (!r.ok) {
+      const msg = j?.error?.message || j?.message || j?.[0]?.error?.message || txt.slice(0, 160);
+      const e = new Error(`HTTP ${r.status}:${msg}`); e.status = r.status; e.body = msg; throw e;
+    }
+    return j;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('逾時(15 秒)');
+    throw e;
+  } finally { clearTimeout(to); }
+}
+
+// OpenAI 相容:不同服務 / 新舊模型支援的參數不同,遇到 400 就拿掉不支援的參數重試
+async function openaiCall(p, set) {
+  if (!set.apiKeyOpenai && !/127\.0\.0\.1|localhost/.test(set.apiBase)) throw new Error('尚未填寫 API Key');
+  if (!set.apiModelOpenai) throw new Error('尚未選擇模型');
+  const body = { model: set.apiModelOpenai, messages: p.messages, temperature: p.params.temperature, max_tokens: 300 };
+  if (p.json) body.response_format = { type: 'json_object' };
+  const url = set.apiBase.replace(/\/+$/, '') + '/chat/completions';
+  const headers = { 'Content-Type': 'application/json' };
+  if (set.apiKeyOpenai) headers.Authorization = 'Bearer ' + set.apiKeyOpenai;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const j = await fetchJSON(url, { method: 'POST', headers, body: JSON.stringify(body) });
+      return (j.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+    } catch (e) {
+      const b = (e.body || '').toLowerCase();
+      if (e.status !== 400) throw e;
+      if (b.includes('max_tokens') && 'max_tokens' in body) { delete body.max_tokens; body.max_completion_tokens = 600; continue; }
+      if (b.includes('temperature') && 'temperature' in body) { delete body.temperature; continue; }
+      if (b.includes('response_format') && body.response_format) { delete body.response_format; continue; }
+      throw e;
+    }
+  }
+  throw new Error('API 參數不相容');
+}
+
+async function claudeCall(p, set) {
+  if (!set.apiKeyClaude) throw new Error('尚未填寫 Claude API Key');
+  const sys = p.messages.filter(m => m.role === 'system').map(m => m.content).join('\n');
+  const body = {
+    model: set.apiModelClaude || 'claude-haiku-5-5', max_tokens: 400, temperature: p.params.temperature,
+    messages: p.messages.filter(m => m.role !== 'system')
+  };
+  if (sys) body.system = sys;
+  const j = await fetchJSON('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', 'x-api-key': set.apiKeyClaude, 'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true'   // 擴充功能直接呼叫 API 必須帶這個標頭
+    },
+    body: JSON.stringify(body)
+  });
+  return (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('').trim();
+}
+
+async function geminiCall(p, set) {
+  if (!set.apiKeyGemini) throw new Error('尚未填寫 Gemini API Key');
+  if (!set.apiModelGemini) throw new Error('尚未選擇模型');
+  const sys = p.messages.filter(m => m.role === 'system').map(m => m.content).join('\n');
+  const body = {
+    contents: p.messages.filter(m => m.role !== 'system').map(m => ({ role: 'user', parts: [{ text: m.content }] })),
+    generationConfig: { temperature: p.params.temperature, maxOutputTokens: 400,
+                        thinkingConfig: { thinkingBudget: 0 } }   // 關閉思考以降低延遲
+  };
+  if (sys) body.systemInstruction = { parts: [{ text: sys }] };
+  if (p.json) body.generationConfig.responseMimeType = 'application/json';
+  const model = set.apiModelGemini.replace(/^models\//, '');
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const opt = () => ({ method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': set.apiKeyGemini }, body: JSON.stringify(body) });
+  let j;
+  try { j = await fetchJSON(url, opt()); }
+  catch (e) {
+    // 部分模型不接受 thinkingBudget 0(必須思考),拿掉後重試
+    if (e.status !== 400 || !/thinking/i.test(e.body || '')) throw e;
+    delete body.generationConfig.thinkingConfig;
+    j = await fetchJSON(url, opt());
+  }
+  return (j.candidates?.[0]?.content?.parts || []).map(x => x.text || '').join('').trim();
+}
+
+async function apiTranslate(text, lang, set) {
+  const p = buildPrompt(text, lang, { ...set, llamaPreset: set.apiPreset });
+  const call = set.apiProvider === 'claude' ? claudeCall : set.apiProvider === 'gemini' ? geminiCall : openaiCall;
+  return parseLLM(await call(p, set), p, text);
+}
+
+// ---------- DeepL ----------
+const DEEPL_TL = { 'zh-TW': 'ZH-HANT', 'zh-CN': 'ZH-HANS', ja: 'JA', en: 'EN-US', ko: 'KO' };
+async function deeplTranslate(text, lang, set) {
+  if (!set.deeplKey) throw new Error('尚未填寫 DeepL API Key');
+  const host = set.deeplKey.trim().endsWith(':fx') ? 'api-free.deepl.com' : 'api.deepl.com';   // 免費版金鑰結尾為 :fx
+  const body = { text: [text], target_lang: DEEPL_TL[set.targetLang] || set.targetLang.toUpperCase() };
+  if (lang && lang !== 'yue') body.source_lang = lang.toUpperCase();
+  const n = Math.max(0, set.llamaContext | 0);
+  const prev = (n ? ctxLines.slice(-n) : []).map(c => c.src).join('\n');
+  if (prev) body.context = prev;   // 前文只當參考,不翻譯也不計費
+  const j = await fetchJSON(`https://${host}/v2/translate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'DeepL-Auth-Key ' + set.deeplKey.trim() },
+    body: JSON.stringify(body)
+  });
+  const tr = (j.translations?.[0]?.text || '').trim();
+  if (!tr) throw new Error('DeepL 回傳空白');
+  return { tr };
+}
+
+const ENGINE_NAME = { llama: '本機 llama', api: 'API', deepl: 'DeepL' };
+
+// 翻譯快取:同一句(直播常重複的招呼、口頭禪)不用再翻;設定或術語變更時清空
+const trCache = new Map();
+const CACHE_MAX = 300;
+chrome.storage.onChanged.addListener(() => trCache.clear());
+function cacheKey(text, lang, set) {
+  const preset = set.engine === 'api' ? set.apiProvider + set.apiPreset : set.engine === 'llama' ? set.llamaModel + set.llamaPreset : '';
+  return [set.engine, preset, set.targetLang, lang, text].join('|');
+}
+
+let capBusy = 0;   // 字幕翻譯進行中的數量;聊天室翻譯用同一引擎時會讓字幕先翻
+
+async function translate(text, lang, set) {
+  if (!set.translate) return '';
+  if (set.__chat) return translateCore(text, lang, set);
+  capBusy++;
+  try { return await translateCore(text, lang, set); } finally { capBusy--; }
+}
+
+async function translateCore(text, lang, set) {
+  // 常用短句:直接對照,0 延遲
+  if (set.shortPhrases && set.targetLang === 'zh-TW' && (lang === 'ja' || (!lang && set.language === 'ja'))) {
+    const hit = lcShortPhrase(text);
+    if (hit) return { tr: hit, by: '短句' };
+  }
+  const key = cacheKey(text, lang, set);
+  if (trCache.has(key)) {
+    const r = trCache.get(key);
+    trCache.delete(key); trCache.set(key, r);      // 移到最新(LRU)
+    return { ...r, by: r.by + '・快取' };
+  }
+  const r = await translateUncached(text, lang, set);
+  if (r && r.tr && !r.warn) {
+    trCache.set(key, r);
+    if (trCache.size > CACHE_MAX) trCache.delete(trCache.keys().next().value);
+  }
+  return r;
+}
+
+async function translateUncached(text, lang, set) {
+  const same = sameLang(lang, set.targetLang);
+  const correct = (set.engine === 'llama' && set.llamaPreset === 'correct') || (set.engine === 'api' && set.apiPreset === 'correct');
+  if (set.skipSameLang && same && !correct) return '';
+  const fn = { llama: llamaTranslate, api: apiTranslate, deepl: deeplTranslate }[set.engine];
+  if (fn) {
+    try {
+      const r = await fn(text, lang, set);
+      if (same && set.skipSameLang) r.tr = '';      // 同語言只做校正
+      // 簡轉繁 + 台灣用語(需字幕服務的 OpenCC;服務沒開就維持原文字)
+      if (set.s2tPost && set.targetLang === 'zh-TW') {
+        if (r.tr) r.tr = await toTrad(r.tr, set);
+        if (r.fix && (lang === 'zh' || lang === 'yue')) r.fix = await toTrad(r.fix, set);
+      }
+      const by = set.engine === 'api' ? ({ openai: 'API', claude: 'Claude', gemini: 'Gemini' }[set.apiProvider]) : (set.engine === 'deepl' ? 'DeepL' : set.engine);
+      return { ...r, by };
+    } catch (e) {
+      if (!set.llamaFallback) throw e;
+      return { tr: await googleTranslate(text, set.targetLang, lang, set.__chat), by: 'google',
+               warn: `${ENGINE_NAME[set.engine]} 失敗,改用 Google:` + e.message, fbFrom: ENGINE_NAME[set.engine] };
+    }
+  }
+  return { tr: await googleTranslate(text, set.targetLang, lang, set.__chat), by: 'google' };
+}
+
+// 取得 API 可用模型清單(設定頁用)
+async function listApiModels(set) {
+  if (set.apiProvider === 'claude') {
+    const j = await fetchJSON('https://api.anthropic.com/v1/models?limit=100', { headers: {
+      'x-api-key': set.apiKeyClaude, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' } });
+    return (j.data || []).map(m => m.id);
+  }
+  if (set.apiProvider === 'gemini') {
+    const j = await fetchJSON('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',
+      { headers: { 'x-goog-api-key': set.apiKeyGemini } });
+    return (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+      .map(m => m.name.replace(/^models\//, ''));
+  }
+  const headers = set.apiKeyOpenai ? { Authorization: 'Bearer ' + set.apiKeyOpenai } : {};
+  const j = await fetchJSON(set.apiBase.replace(/\/+$/, '') + '/models', { headers });
+  return (j.data || j.models || []).map(m => m.id || m.name).filter(Boolean).sort();
+}
+
+// ---------- 歷史 ----------
+let histLock = Promise.resolve();
+function histUpdate(tabId, fn) {
+  histLock = histLock.then(async () => {
+    const k = 'hist_' + tabId;
+    const h = (await chrome.storage.session.get(k))[k] || [];
+    fn(h);
+    if (h.length > HIST_MAX) h.splice(0, h.length - HIST_MAX);
+    await chrome.storage.session.set({ [k]: h });
+  }).catch(() => {});
+  return histLock;
+}
+
+// ---------- 暫定文字預覽翻譯 ----------
+// 已確定(連續兩次辨識一致)的開頭變長後,等 250ms 沒再變就先翻譯;正式字幕出來時由正式翻譯取代
+const pv = { timer: null, last: '', seq: 0, doneId: 0 };
+
+async function previewEngine(set) {
+  const mode = set.previewTranslate;
+  if (!set.translate || mode === 'off') return null;
+  if (mode === 'google' || set.engine === 'api' || set.engine === 'deepl' || set.engine === 'google') return { ...set, engine: 'google' };
+  // 本機模型:校正模式輸出 JSON,預覽只要翻譯,改用一般翻譯格式
+  return { ...set, llamaPreset: set.llamaPreset === 'correct' ? 'generic' : set.llamaPreset, llamaFallback: false };
+}
+
+function schedulePreview(m) {
+  const stable = (m.stable || '').trim();
+  clearTimeout(pv.timer);
+  if (!stable || [...stable].length < 4 || stable === pv.last || m.id <= pv.doneId) return;
+  pv.timer = setTimeout(async () => {
+    const set = await previewEngine(await lcLoad());
+    if (!set) return;
+    const lang = set.language !== 'auto' ? set.language : null;
+    if (set.skipSameLang && sameLang(lang, set.targetLang)) return;
+    pv.last = stable;
+    const tok = ++pv.seq;
+    try {
+      const r = set.engine === 'google' ? { tr: await googleTranslate(stable, set.targetLang, lang) }
+        : await llamaTranslate(stable, lang, set);
+      let tr = r.tr || '';
+      if (tr && set.engine !== 'google' && set.s2tPost && set.targetLang === 'zh-TW') tr = await toTrad(tr, set);
+      if (tok === pv.seq && m.id > pv.doneId && tr) broadcast({ type: 'partial-tr', id: m.id, text: tr });
+    } catch {}
+  }, 250);
+}
+
+async function onFinal(m) {
+  await ready;
+  clearTimeout(pv.timer); pv.seq++; pv.last = ''; pv.doneId = Math.max(pv.doneId, m.id);
+  const tabId = state.tabId;
+  if (tabId == null) return;
+  const set = await lcLoad();
+  const entry = { id: m.id, t: Date.now(), start: m.start, end: m.end, text: m.text, lang: m.lang, tr: null };
+  await histUpdate(tabId, h => h.push(entry));
+  broadcast({ type: 'entry', entry });
+  let res = null, err = '';
+  try { res = await translate(m.text, m.lang, set); } catch (e) { err = e.message; }
+  const tr = res ? res.tr : '';
+  const fix = res && res.fix ? res.fix : '';
+  if (res && res.warn) err = res.warn;
+  if (tr || fix) { ctxLines.push({ src: fix || m.text, tr }); if (ctxLines.length > 20) ctxLines.shift(); }
+  await histUpdate(tabId, h => { const x = h.find(e => e.id === m.id); if (x) { x.tr = tr; x.fix = fix; x.err = err; } });
+  broadcast({ type: 'entry-update', id: m.id, tr, fix, err });
+}
+
+// ---------- 聊天室 / 留言翻譯 ----------
+// 自動模式的訊息排隊翻譯:字幕優先、每秒上限、積太多丟掉舊的;按鈕翻譯插到最前面且不丟
+const chatQ = [];
+let chatRunning = false, chatLast = 0, chatLlamaAt = 0;
+const CHAT_QMAX = 30;
+
+// 依文字判斷語言:假名 → ja、諺文 → ko、只有漢字 → zh、有拉丁字母 → 交給翻譯自動偵測、其他(數字符號)→ none
+function chatGuessLang(t) {
+  if (/[\u3040-\u30ff\u31f0-\u31ff]/.test(t)) return 'ja';
+  if (/[\uac00-\ud7af\u1100-\u11ff]/.test(t)) return 'ko';
+  if (/[\u3400-\u9fff\uf900-\ufaff]/.test(t)) return 'zh';
+  if (/\p{L}/u.test(t)) return null;
+  return 'none';
+}
+
+function chatSet(set) {
+  const engine = set.chatEngine === 'same' ? (set.translate ? set.engine : 'google') : set.chatEngine;
+  // 聊天室每則是不同人講的:不帶字幕上下文;校正模式改成一般翻譯
+  return { ...set, engine, translate: true, __chat: true, llamaContext: 0, skipSameLang: true,
+           llamaPreset: set.llamaPreset === 'correct' ? 'generic' : set.llamaPreset,
+           apiPreset: set.apiPreset === 'correct' ? 'generic' : set.apiPreset };
+}
+
+async function chatTranslate(text, manual, fresh) {
+  const set = await lcLoad();
+  const cs = chatSet(set);
+  const tl = set.targetLang.toLowerCase().split('-')[0];
+  const lang = chatGuessLang(text);
+  if (lang === 'none') return { skip: true };
+  // 直播常見短句(草、w、おつ…)直接對照
+  if (cs.shortPhrases && set.targetLang === 'zh-TW') {
+    const hit = lcShortPhrase(text);
+    if (hit) return { tr: hit, by: '短句' };
+  }
+  if (lang && lang === tl) return { skip: true, note: '已是目標語言' };
+  // Google 冷卻中:自動模式不送(改放「譯」按鈕),手動才回報剩餘秒數
+  if (cs.engine === 'google' && gtCooling()) {
+    if (!manual) return { dropped: true };
+    return { err: `Google 暫時限制請求,約 ${gtCooling()} 秒後恢復` };
+  }
+  if (cs.engine === 'llama' && set.llamaAutoStart && Date.now() - chatLlamaAt > 60000) {
+    chatLlamaAt = Date.now();
+    ensureLlama(set);
+    scheduleLlamaIdle();   // 聊天室最後一次翻譯後閒置才關閉
+  }
+  // 同一引擎時讓字幕先翻(最多等 3 秒,避免字幕一直有暫定翻譯時聊天室完全停住)
+  if (cs.engine === (set.translate ? set.engine : '') && state.status === 'running') {
+    for (let i = 0; i < 30 && capBusy > 0; i++) await new Promise(r => setTimeout(r, 100));
+  }
+  if (fresh) trCache.delete(cacheKey(text, lang, cs));   // 重新翻譯:不用快取
+  let r;
+  try { r = await translate(text, lang, cs); }
+  catch (e) { return { err: `${ENGINE_NAME[cs.engine] || cs.engine}:${e.message}` }; }
+  if (!r || !r.tr) return { skip: true };
+  if (r.tr.replace(/\s/g, '').toLowerCase() === text.replace(/\s/g, '').toLowerCase()) return { skip: true, note: '已是目標語言' };
+  return { tr: r.tr, by: r.by, warn: r.warn || '', fb: !!r.warn, fbFrom: r.fbFrom || '' };
+}
+
+function chatEnqueue(text, manual, fresh, prio) {
+  return new Promise(resolve => {
+    const it = { text, manual, fresh, prio, resolve };
+    if (manual) chatQ.unshift(it);
+    else if (prio) {
+      // 超級留言等:排在手動與其他優先項目之後、一般訊息之前,不會被丟掉(仍照每秒則數)
+      const i = chatQ.findIndex(x => !x.manual && !x.prio);
+      i < 0 ? chatQ.push(it) : chatQ.splice(i, 0, it);
+    } else {
+      chatQ.push(it);
+      // 只丟自動模式的舊訊息
+      while (chatQ.filter(x => !x.manual && !x.prio).length > CHAT_QMAX) {
+        const i = chatQ.findIndex(x => !x.manual && !x.prio);
+        chatQ.splice(i, 1)[0].resolve({ dropped: true });
+      }
+    }
+    chatRun();
+  });
+}
+
+async function chatRun() {
+  if (chatRunning) return;
+  chatRunning = true;
+  try {
+    while (chatQ.length) {
+      const it = chatQ.shift();
+      if (!it.manual) {
+        const set = await lcLoad();
+        let gap = 1000 / Math.max(0.2, Number(set.chatRate) || 2);
+        if (chatSet(set).engine === 'google') gap = Math.max(gap, 1000);   // 用 Google 時每秒最多 1 則,避免被封鎖
+        const wait = chatLast + gap - Date.now();
+        if (wait > 0) await new Promise(r => setTimeout(r, wait));
+        chatLast = Date.now();
+      }
+      try { it.resolve(await chatTranslate(it.text, it.manual, it.fresh)); }
+      catch (e) { it.resolve({ err: e.message }); }
+    }
+  } finally { chatRunning = false; }
+}
+
+// ---------- 聊天室翻譯的分頁開關 ----------
+// 每個分頁各自開關、預設關閉;存在 session(重新整理後保留,關閉瀏覽器清空);分頁關閉時移除
+async function chatTabs() { return new Set((await chrome.storage.session.get('chatTabs')).chatTabs || []); }
+async function chatTabSet(tabId, on) {
+  const s = await chatTabs();
+  if (on) s.add(tabId); else s.delete(tabId);
+  await chrome.storage.session.set({ chatTabs: [...s] });
+  // 送到分頁的所有框架(YouTube 聊天室在 iframe 裡)
+  chrome.tabs.sendMessage(tabId, { type: 'chatTabState', on }).catch(() => {});
+  return { ok: true, on };
+}
+chrome.tabs.onRemoved.addListener(async id => {
+  const s = await chatTabs();
+  if (s.delete(id)) chrome.storage.session.set({ chatTabs: [...s] });
+});
+
+// ---------- 訊息 ----------
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (m.type === 'chatTabGet') {
+    const id = m.tabId ?? sender.tab?.id;
+    chatTabs().then(s => reply({ on: s.has(id) }));
+    return true;
+  }
+  if (m.type === 'chatTabSet') {
+    const id = m.tabId ?? sender.tab?.id;
+    if (id == null) { reply({ ok: false }); return; }
+    chatTabSet(id, !!m.on).then(reply);
+    return true;
+  }
+  if (m.type === 'chatTr') {
+    const text = String(m.text || '').trim().slice(0, 500);
+    if (!text) { reply({ skip: true }); return; }
+    // 聊天室類只翻已開啟的分頁(留言區按鈕不受分頁開關限制)
+    if (m.kind === 'chat') {
+      chatTabs().then(s => s.has(sender.tab?.id) ? chatEnqueue(text, !!m.manual, !!m.fresh, !!m.prio) : { skip: true }).then(reply);
+      return true;
+    }
+    chatEnqueue(text, !!m.manual, !!m.fresh).then(reply);
+    return true;
+  }
+  if (m.target === 'offscreen') return;           // 給 offscreen 的訊息
+  if (m.from === 'offscreen') {
+    if (m.type === 'status') setState({ status: m.ready ? 'running' : 'connecting', text: m.text });
+    else if (m.type === 'error') { setState({ text: m.msg }); broadcast({ type: 'notice', text: m.msg }); }
+    else if (m.type === 'partial') { broadcast({ type: 'partial', id: m.id, text: m.text, stable: m.stable }); schedulePreview(m); }
+    else if (m.type === 'final') onFinal(m);
+    else if (m.type === 'needRestart') {
+      // offscreen 連續 30 秒連不上(或服務回報卡住):由啟動器檢查,卡住的舊服務會被強制結束後重啟
+      lcLoad().then(set => set.autoStart ? ensureServer(set) : { ok: false, error: '字幕服務沒有回應,請手動重新啟動服務(設定頁 → 服務)' })
+        .then(r => {
+          if (!r.ok) broadcast({ type: 'notice', text: r.error });
+          else if (r.killed) broadcast({ type: 'notice', text: '字幕服務卡住,已自動重新啟動' });
+          chrome.runtime.sendMessage({ target: 'offscreen', type: 'restartDone' }).catch(() => {});
+        });
+    }
+    else if (m.type === 'glossary') { glossary = { terms: m.terms || [], names: m.names || [] }; trCache.clear(); chrome.storage.session.set({ lcGlossary: glossary }); }
+    else if (m.type === 'ended') {
+      closeOffscreen().then(() => setState({ status: m.error ? 'error' : 'idle', text: m.text || '已停止' }));
+    }
+    return;
+  }
+  if (m.type === 'start') {
+    start(m.tabId).then(() => reply({ ok: true }), e => {
+      setState({ status: 'error', text: e.message }); reply({ ok: false, error: e.message });
+    });
+    return true;
+  }
+  if (m.type === 'stop') { stop().then(() => reply({ ok: true })); return true; }
+  if (m.type === 'getState') { ready.then(() => reply(state)); return true; }
+  if (m.type === 'contentHello') { ready.then(() => reply({ mine: !!sender.tab && sender.tab.id === state.tabId, state })); return true; }
+  if (m.type === 'getHistory') {
+    ready.then(() => {
+    const tabId = m.tabId ?? state.tabId;
+    chrome.storage.session.get('hist_' + tabId).then(r => reply(r['hist_' + tabId] || []));
+    });
+    return true;
+  }
+  if (m.type === 'clearHistory') {
+    chrome.storage.session.set({ ['hist_' + (m.tabId ?? state.tabId)]: [] }).then(() => reply({ ok: true }));
+    return true;
+  }
+  if (m.type === 'testTranslate') {
+    (async () => {
+      const set = await lcLoad();
+      // 測試時沒有在轉錄,向服務讀取目前字典的術語(服務沒開就不帶術語)
+      if (set.dict && state.status !== 'running') {
+        const g = await wsCommand(set.serverUrl, { type: 'dict_glossary', name: set.dict }, 2000);
+        if (g.ok && g.type === 'glossary') glossary = { terms: g.terms || [], names: g.names || [] };
+      }
+      const lang = m.lang || (set.language !== 'auto' ? set.language : null);
+      return translate(m.text, lang, { ...set, ...m.override, translate: true, skipSameLang: false });
+    })().then(r => reply({ ok: true, ...r }), e => reply({ ok: false, error: e.message }));
+    return true;
+  }
+  if (m.type === 'ccTranslate') { ccTranslate(m, sender.tab && sender.tab.id).then(reply); return true; }
+  if (m.type === 'ccNavigate') {
+    // 字幕模式中換了影片:新影片有字幕就繼續,沒有就停止(改用音訊需要再按一次開始)
+    (async () => {
+      if (state.mode !== 'cc' || state.status !== 'running' || !sender.tab || sender.tab.id !== state.tabId) return;
+      const set = await lcLoad();
+      const tab = await chrome.tabs.get(sender.tab.id);
+      if (!(isYouTubeWatch(tab.url) && await tryCC(tab, set)))
+        await stop('這部影片沒有可用字幕(或是直播),請按「開始字幕」改用音訊辨識');
+    })();
+    return;
+  }
+  if (m.type === 'serverStart') { ensureServer().then(reply); return true; }
+  if (m.type === 'serverShutdown') {
+    (async () => {
+      if (state.status === 'running' || state.status === 'connecting') await stop('字幕服務已關閉');
+      const set = await lcLoad();
+      reply(await wsCommand(set.serverUrl, { type: 'shutdown' }));
+    })();
+    return true;
+  }
+  if (m.type === 'apiModels') {
+    lcLoad().then(set => listApiModels({ ...set, ...m.override }))
+      .then(list => reply({ ok: true, list }), e => reply({ ok: false, error: e.message }));
+    return true;
+  }
+  if (m.type === 'llamaStart') {
+    lcLoad().then(set => ensureLlama(set)).then(reply); return true;
+  }
+  if (m.type === 'llamaStop') {
+    lcLoad().then(set => nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) })).then(reply); return true;
+  }
+  if (m.type === 'nativeCmd') { nativeCmd(m.msg).then(reply); return true; }
+  if (m.type === 'openPanel') {
+    chrome.sidePanel.open({ tabId: m.tabId }).then(() => reply({ ok: true }), e => reply({ ok: false, error: e.message }));
+    return true;
+  }
+});
+
+chrome.commands.onCommand.addListener(async (cmd, tab) => {
+  await ready;
+  tab = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+  if (!tab) return;
+  if (cmd === 'toggle-capture') {
+    const active = state.status === 'running' || state.status === 'connecting';
+    if (active && state.tabId === tab.id) stop();
+    else start(tab.id).catch(e => setState({ status: 'error', text: e.message }));
+  } else if (cmd === 'toggle-overlay') {
+    const s = await lcLoad();
+    chrome.storage.local.set({ overlay: !s.overlay });
+  }
+});
+
+chrome.tabs.onRemoved.addListener(async id => {
+  await ready;
+  if (id === state.tabId && state.status !== 'idle') stop('分頁已關閉');
+  chrome.storage.session.remove('hist_' + id);
+});

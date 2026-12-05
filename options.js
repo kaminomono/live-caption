@@ -1,0 +1,184 @@
+const $ = id => document.getElementById(id);
+const MODELS = ['tiny', 'base', 'small', 'medium', 'large-v2', 'large-v3-turbo', 'large-v3', 'kotoba-whisper-v2.0', 'haas-ja'];
+// 模型清單的說明文字
+const MODEL_NOTE = { 'kotoba-whisper-v2.0': '日文特化 Whisper,只限日文', 'haas-ja': 'Haas-JA 日文最快最準,只限日文,需另外安裝' };
+let saveTimer = null;
+
+// ---------- 分頁 ----------
+function showPage(id) {
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.page === id));
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === id));
+  location.hash = id;
+  if (id === 'dicts') DictEditor.open();
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => showPage(b.dataset.page));
+
+function setOptions(sel, values, cur, keepFirst) {
+  const first = keepFirst ? sel.options[0] : null;
+  sel.textContent = '';
+  if (first) sel.appendChild(first);
+  for (const v of values) { const o = document.createElement('option'); o.value = o.textContent = v; sel.appendChild(o); }
+  if (cur && ![...sel.options].some(o => o.value === cur)) {
+    const o = document.createElement('option'); o.value = cur; o.textContent = cur + '(目前設定)'; sel.appendChild(o);
+  }
+  sel.value = cur || '';
+}
+
+function flash() { $('saved').style.opacity = 1; clearTimeout(saveTimer); saveTimer = setTimeout(() => $('saved').style.opacity = 0, 900); }
+
+function bind(set) {
+  for (const k of Object.keys(LC_DEFAULTS)) {
+    const e = $(k); if (!e) continue;
+    if (e.type === 'checkbox') e.checked = !!set[k]; else e.value = set[k];
+    e.addEventListener('change', () => {
+      let v = e.type === 'checkbox' ? e.checked : e.type === 'number' ? Number(e.value) : e.value;
+      chrome.storage.local.set({ [k]: v }, flash);
+    });
+  }
+}
+
+// ---------- 聊天室用 Google 時顯示頻率限制說明 ----------
+function chatGoogleHint() {
+  const ce = $('chatEngine').value, e = $('engine').value;
+  $('chatGoogleHint').style.display = (ce === 'google' || (ce === 'same' && e === 'google')) ? '' : 'none';
+}
+$('chatEngine').addEventListener('change', chatGoogleHint);
+$('engine').addEventListener('change', chatGoogleHint);
+
+// ---------- 服務狀態 ----------
+function applyHello(h) {
+  const cur = $('model').value;
+  setOptions($('model'), [...new Set([...MODELS, ...h.models])], cur);
+  labelModels(h.models);
+  setOptions($('dict'), h.dicts, $('dict').value, true);
+}
+
+function srvState(ok, h) {
+  const e = $('srvState');
+  if (ok && h) {
+    e.className = 'msg';
+    e.textContent = `執行中。GPU:${h.cuda ? '可用' : '不可用(將用 CPU)'};已下載模型 ${h.models.length} 個;字典 ${h.dicts.length} 個`
+      + (h.loaded ? `;已載入 ${h.loaded}` : '');
+  } else { e.className = 'msg bad'; e.textContent = '未執行'; }
+}
+Srv.onChange((ok, h) => { srvState(ok, h); if (ok && h) applyHello(h); });
+
+async function probe() {
+  $('srvState').className = 'msg'; $('srvState').textContent = '檢查中…';
+  try { await Srv.connect(1500); } catch { srvState(false); }
+}
+
+$('srvStart').onclick = async () => {
+  $('srvState').className = 'msg'; $('srvState').textContent = '啟動中…';
+  const r = await chrome.runtime.sendMessage({ type: 'serverStart' });
+  if (!r.ok) { $('srvState').className = 'msg bad'; $('srvState').textContent = r.error; return; }
+  try { await Srv.connect(5000); } catch (e) { $('srvState').className = 'msg bad'; $('srvState').textContent = e.message; }
+};
+$('srvStop').onclick = async () => {
+  Srv.close();
+  const r = await chrome.runtime.sendMessage({ type: 'serverShutdown' });
+  $('srvState').className = r.ok ? 'msg' : 'msg bad';
+  $('srvState').textContent = r.ok ? '已關閉' : r.error;
+};
+const nat = async cmd => {
+  const r = await chrome.runtime.sendMessage({ type: 'nativeCmd', msg: { cmd } });
+  if (!r.ok) { $('srvState').className = 'msg bad'; $('srvState').textContent = r.error || '找不到記錄檔(服務尚未以背景模式啟動過)'; }
+};
+$('srvLog').onclick = () => nat('open_log');
+$('srvFolder').onclick = () => nat('open_folder');
+$('toDicts').onclick = () => showPage('dicts');
+$('resetFloat').onclick = () => chrome.storage.local.set({ floatRect: null, floatRect2: null }, flash);
+
+function labelModels(ready = []) {
+  [...$('model').options].forEach(o => {
+    const note = MODEL_NOTE[o.value];
+    o.textContent = o.value + (note ? `(${note})` : '') + (ready.includes(o.value) ? ' ✓' + (o.value === 'haas-ja' ? '已安裝' : '已下載') : '');
+  });
+}
+$('model').addEventListener('change', () => $('haasRow').style.display = $('model').value === 'haas-ja' ? '' : 'none');
+
+// ---------- 翻譯 ----------
+$('llamaModels').onclick = async () => {
+  const msg = $('testMsg'); msg.className = 'msg'; msg.textContent = '讀取模型清單中…';
+  try {
+    const r = await fetch($('llamaUrl').value.replace(/\/+$/, '') + '/v1/models');
+    const j = await r.json();
+    const ids = (j.data || j.models || []).map(m => m.id || m.name || m.model).filter(Boolean);
+    setOptions($('llamaModel'), ids, $('llamaModel').value, true);
+    msg.textContent = `找到 ${ids.length} 個模型,請在上方選擇`;
+  } catch (e) { msg.className = 'msg bad'; msg.textContent = '無法連線 llama-server:' + e.message; }
+};
+
+$('test').onclick = async () => {
+  const msg = $('testMsg'); msg.className = 'msg'; msg.textContent = '翻譯中…';
+  const t0 = performance.now();
+  const r = await chrome.runtime.sendMessage({ type: 'testTranslate', text: $('testText').value });
+  const ms = Math.round(performance.now() - t0);
+  if (r.ok) msg.textContent = `[${r.by}] ${r.fix ? '校正:' + r.fix + ' / ' : ''}${r.tr || '(未翻譯)'}(${ms} ms)${r.warn ? ' ⚠ ' + r.warn : ''}`;
+  else { msg.className = 'msg bad'; msg.textContent = r.error; }
+};
+
+// ---------- 提示詞預設說明 ----------
+const PRESET_HINT = {
+  generic: '使用下方的系統提示詞,帶入前文與術語。適合 Qwen3、Gemma 等通用聊天模型。',
+  hymt: '依 HY-MT 官方格式(無系統提示詞,術語干預 + 上下文翻譯),參數 temperature 0.7 / top_p 0.6 / top_k 20 / repeat_penalty 1.05。下方系統提示詞不使用。',
+  sakura: '依 Sakura-GalTransl 官方格式(歷史翻譯 + src->dst 術語表),參數 temperature 0.3 / top_p 0.8。只支援日文原文;模型輸出簡體,目標為繁中時會經字幕服務 OpenCC 轉繁體。下方系統提示詞不使用。',
+  plamo: '依 PLaMo 3 Translate 官方用法:不使用提示詞,目標語言、原文語言與術語表放在 chat_template_kwargs,前文以原文 / 譯文對話紀錄傳入;temperature 0,並帶停止符號。需 llama.cpp b11455 以上(支援 plamo3 斷詞器)。下方系統提示詞不使用。',
+  correct: '一次呼叫同時「修正 Whisper 錯字」與翻譯,字幕顯示校正後原文,歷史面板保留 Whisper 原文對照。需通用模型(建議 Qwen3-8B),翻譯專用模型做不到校正。下方提示詞會當成翻譯風格補充。'
+};
+function presetHint() {
+  const v = $('llamaPreset').value;
+  $('presetHint').textContent = PRESET_HINT[v] || '';
+}
+$('llamaPreset').addEventListener('change', presetHint);
+
+// ---------- 依引擎 / API 類型顯示對應欄位 ----------
+function showEngine() {
+  const e = $('engine').value, p = $('apiProvider').value;
+  document.querySelectorAll('.eng').forEach(d => d.classList.toggle('on', d.dataset.eng.split(' ').includes(e)));
+  document.querySelectorAll('.prov').forEach(d => d.classList.toggle('on', d.dataset.prov === p));
+  const preset = e === 'api' ? $('apiPreset').value : $('llamaPreset').value;
+  $('promptRow').style.opacity = (preset === 'generic' || preset === 'correct') ? 1 : 0.4;
+}
+['engine', 'apiProvider', 'apiPreset', 'llamaPreset'].forEach(id => $(id).addEventListener('change', showEngine));
+$('apiService').addEventListener('change', () => {
+  const v = $('apiService').value;
+  if (!v) return;
+  $('apiBase').value = v;
+  chrome.storage.local.set({ apiBase: v }, flash);
+});
+document.querySelectorAll('.apiList').forEach(b => b.onclick = async () => {
+  const msg = $('testMsg'); msg.className = 'msg'; msg.textContent = '讀取模型清單中…';
+  const r = await chrome.runtime.sendMessage({ type: 'apiModels' });
+  if (!r.ok) { msg.className = 'msg bad'; msg.textContent = '讀取失敗:' + r.error; return; }
+  const dl = $('apiModelList'); dl.textContent = '';
+  for (const id of r.list) { const o = document.createElement('option'); o.value = id; dl.appendChild(o); }
+  msg.textContent = `找到 ${r.list.length} 個模型,點模型欄位即可從清單選擇`;
+});
+
+// ---------- 本地 AI 啟動 / 關閉 ----------
+async function llamaBtn(type, busy) {
+  const msg = $('llamaMsg'); msg.className = 'msg'; msg.textContent = busy;
+  const r = await chrome.runtime.sendMessage({ type });
+  msg.className = r.ok ? 'msg' : 'msg bad';
+  msg.textContent = r.ok ? r.text : r.error;
+}
+$('llamaStartBtn').onclick = () => llamaBtn('llamaStart', '啟動中,等待模型載入…');
+$('llamaStopBtn').onclick = () => llamaBtn('llamaStop', '關閉中…');
+
+// ---------- 初始化 ----------
+(async () => {
+  const set = await lcLoad();
+  setOptions($('model'), MODELS, set.model);
+  labelModels();
+  $('haasRow').style.display = set.model === 'haas-ja' ? '' : 'none';
+  if (set.dict) setOptions($('dict'), [], set.dict, true);
+  if (set.llamaModel) setOptions($('llamaModel'), [], set.llamaModel, true);
+  bind(set);
+  presetHint();
+  chatGoogleHint();
+  $('apiService').value = [...$('apiService').options].some(o => o.value === set.apiBase) ? set.apiBase : '';
+  showEngine();
+  if (location.hash === '#dicts') showPage('dicts');
+  probe();
+})();

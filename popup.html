@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<style>
+  body { width: 300px; margin: 0; padding: 12px; font: 13px "Microsoft JhengHei", sans-serif; background: #1f1f1f; color: #eee; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  #status { padding: 6px 8px; border-radius: 4px; background: #333; margin-bottom: 10px; min-height: 18px; word-break: break-all; }
+  #status.running { background: #1b5e20; } #status.error { background: #b71c1c; } #status.connecting { background: #8d5a00; }
+  button { width: 100%; padding: 8px; margin: 3px 0; border: 0; border-radius: 4px; background: #424242; color: #fff; font-size: 13px; cursor: pointer; }
+  button:hover { background: #555; }
+  #toggle { background: #1565c0; font-size: 14px; font-weight: bold; } #toggle.stop { background: #c62828; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+  .row label { flex: 0 0 76px; color: #bbb; }
+  select { flex: 1; background: #2b2b2b; color: #eee; border: 1px solid #555; border-radius: 3px; padding: 3px; }
+  .hint { color: #888; font-size: 11px; margin-top: 6px; }
+</style></head>
+<body>
+  <h1>🎙 直播即時字幕 <span id="ver" style="font-size:11px;color:#888;font-weight:normal"></span></h1>
+  <div id="status">-</div>
+  <button id="toggle">開始字幕</button>
+  <div class="row"><label>語言</label>
+    <select id="language">
+      <option value="ja">日文</option><option value="auto">自動偵測</option><option value="zh">中文</option>
+      <option value="en">英文</option><option value="ko">韓文</option><option value="yue">粵語</option>
+    </select></div>
+  <div class="row"><label>翻譯</label>
+    <select id="engine">
+      <option value="google">Google 翻譯</option><option value="llama">本機 llama-server</option><option value="api">雲端 AI API</option><option value="deepl">DeepL</option><option value="off">不翻譯</option>
+    </select></div>
+  <div class="row"><label title="所有分頁共用:翻譯方式與總開關">聊天室(全部)</label>
+    <select id="chat"><option value="off">不翻譯</option><option value="auto">全部自動翻譯</option><option value="button">點「譯」才翻</option></select></div>
+  <div class="row"><label title="只影響目前這個分頁">此分頁</label>
+    <button id="chatTab" style="flex:1;width:auto;margin:0;padding:4px">-</button></div>
+  <div class="row"><label>字幕顯示</label>
+    <select id="display"><option value="float">網頁內懸浮框</option><option value="pip">獨立懸浮視窗</option><option value="off">隱藏</option></select></div>
+  <button id="panel">開啟歷史面板</button>
+  <button id="options">設定</button>
+  <div class="hint">快捷鍵:Alt+Shift+C 開始/停止、Alt+Shift+V 顯示/隱藏字幕、Alt+Shift+P(網頁上)開關獨立懸浮視窗<br>語言變更需重新開始才會生效</div>
+  <script src="defaults.js"></script>
+  <script src="popup.js"></script>
+</body></html>

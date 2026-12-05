@@ -1,0 +1,136 @@
+{
+  "manifest_version": 3,
+  "name": "直播即時字幕",
+  "version": "1.10.2",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzgC5H2kPvTePrq08pMsAc2eFBYNBEIfLb+WK9MVr6Rbs3sMy3sMF2/JayLplJm3YoYGFvPLS5h5NJD/VsknEYN1RVY4alDTFruwv5vM5rRHU+Mx953EXIx6ru1jNMEOIyWdzdJNZfHJdpVbDfC67CNxsklR5aIG+3QttTz9iTwY4TYIJU5UEKP33NAPZDtnA5xI+IyVHmSmquN1B9DhsCLXueDg/j7RggiCg+RdeDm6uyeTpyXqaoNjUdUoJD1Orgk2xiqaV2wKndJoo17D6uekahOzkL/UEQqFvZ4tOMTu7SeHOLtby9O3Bf0iPL+DokudYw+9hPGU4KUW23TiJLwIDAQAB",
+  "description": "擷取分頁音訊,經本機 faster-whisper 即時轉錄,並以 Google 翻譯或本機 llama-server 翻譯成雙語字幕",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "tabCapture",
+    "offscreen",
+    "storage",
+    "sidePanel",
+    "tabs",
+    "scripting",
+    "nativeMessaging",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "直播即時字幕",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "*://www.youtube.com/*",
+        "*://m.youtube.com/*"
+      ],
+      "js": [
+        "yt-hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "*://www.youtube.com/*",
+        "*://m.youtube.com/*"
+      ],
+      "js": [
+        "yt-cc.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "*://www.youtube.com/*"
+      ],
+      "js": [
+        "defaults.js",
+        "chat-tr.js"
+      ],
+      "css": [
+        "chat-tr.css"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "*://twitcasting.tv/*"
+      ],
+      "js": [
+        "defaults.js",
+        "chat-tr.js"
+      ],
+      "css": [
+        "chat-tr.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://www.twitch.tv/*"
+      ],
+      "js": [
+        "defaults.js",
+        "chat-tr.js"
+      ],
+      "css": [
+        "chat-tr.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "commands": {
+    "toggle-capture": {
+      "suggested_key": {
+        "default": "Alt+Shift+C"
+      },
+      "description": "開始 / 停止目前分頁的即時字幕"
+    },
+    "toggle-overlay": {
+      "suggested_key": {
+        "default": "Alt+Shift+V"
+      },
+      "description": "顯示 / 隱藏字幕懸浮框"
+    }
+  }
+}
