@@ -24,6 +24,10 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 
 ![聊天室翻譯](docs/screenshots/chat-translate.png)
 
+**工具列選單**：開始 / 停止字幕、切換語言與翻譯引擎、聊天室翻譯開關、分頁音量（0～600%）
+
+![工具列選單](docs/screenshots/popup.png)
+
 **設定頁**：轉錄模型、翻譯引擎、字幕樣式、修正字典
 
 ![設定頁](docs/screenshots/options.png)
