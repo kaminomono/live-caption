@@ -47,6 +47,18 @@ async function ensureOffscreen() {
 async function closeOffscreen() {
   if (await hasOffscreen()) await chrome.offscreen.closeDocument().catch(() => {});
 }
+// 只有沒有任何分頁在調音量(擷取都已放掉)時才關閉 offscreen
+async function closeOffscreenIfIdle() {
+  if (!(await hasOffscreen())) return;
+  const r = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'busy' }).catch(() => null);
+  if (!r || !r.busy) await closeOffscreen();
+}
+// 這個分頁是否已被擷取(例如正在調音量);已擷取就不能再取 streamId
+async function offscreenHas(tabId) {
+  if (!(await hasOffscreen())) return false;
+  const r = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'has', tabId }).catch(() => null);
+  return !!(r && r.has);
+}
 
 // ---------- 字幕服務(Native Messaging 啟動器) ----------
 const NATIVE_HOST = 'com.livecaption.server';
@@ -190,11 +202,13 @@ async function start(tabId) {
     if (!r.ok) broadcast({ type: 'notice', text: r.error });
   }
   // streamId 數秒內未使用就會失效,所以在服務啟動之後才取得
-  const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+  // 分頁已經因為調音量被擷取時,直接共用那份擷取(同一個分頁不能擷取兩次)
+  const shared = await offscreenHas(tabId);
+  const streamId = shared ? null : await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
   await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] }).catch(() => {});
   await chrome.scripting.insertCSS({ target: { tabId }, files: ['content.css'] }).catch(() => {});
   await ensureOffscreen();
-  chrome.runtime.sendMessage({ target: 'offscreen', type: 'start', streamId, settings: set });
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'start', tabId, streamId, settings: set });
 }
 
 // ---------- YouTube 字幕模式 ----------
@@ -264,7 +278,7 @@ async function stop(reason) {
   if (state.mode === 'cc' && state.tabId != null) chrome.tabs.sendMessage(state.tabId, { type: 'ccStop' }).catch(() => {});
   chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop' }).catch(() => {});
   await new Promise(r => setTimeout(r, 150));
-  await closeOffscreen();
+  await closeOffscreenIfIdle();   // 還有分頁在調音量時保留
   const tabId = state.tabId;
   await setState({ status: 'idle', text: reason || '已停止' });
   if (tabId != null) chrome.tabs.sendMessage(tabId, { type: 'partial', text: '' }).catch(() => {});
@@ -853,8 +867,41 @@ chrome.tabs.onRemoved.addListener(async id => {
   if (s.delete(id)) chrome.storage.session.set({ chatTabs: [...s] });
 });
 
+// ---------- 音量(每個分頁各自設定,0~600%)----------
+// 音量不是 100% 時擷取分頁聲音並放大 / 縮小;回到 100% 且沒做字幕就放掉擷取,分頁恢復原狀
+async function volSet(tabId, vol) {
+  vol = Math.max(0, Math.min(6, Math.round(Number(vol) * 100) / 100));
+  await ensureOffscreen();
+  let streamId = null;
+  if (vol !== 1 && !(await offscreenHas(tabId))) {
+    const tab = await chrome.tabs.get(tabId);
+    if (!/^https?:/.test(tab.url || '')) throw new Error('此分頁無法調整音量(僅支援一般網頁)');
+    try { streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }); }
+    catch (e) {
+      throw new Error(/active stream|already/i.test(e.message)
+        ? '這個分頁的聲音正被其他擴充功能使用(例如 Volume Master),請先關閉它在此分頁的音量調整'
+        : e.message);
+    }
+  }
+  const r = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'volume', tabId, streamId, vol });
+  if (!r || !r.ok) throw new Error((r && r.error) || '音量設定失敗');
+  if (vol === 1) await chrome.storage.session.remove('vol_' + tabId);
+  else await chrome.storage.session.set({ ['vol_' + tabId]: vol });
+  await closeOffscreenIfIdle();
+  return { ok: true, vol };
+}
+chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove('vol_' + id));
+
 // ---------- 訊息 ----------
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (m.type === 'volGet') {
+    chrome.storage.session.get('vol_' + m.tabId).then(o => reply({ vol: o['vol_' + m.tabId] ?? 1 }));
+    return true;
+  }
+  if (m.type === 'volSet') {
+    volSet(m.tabId, m.vol).then(reply, e => reply({ ok: false, error: e.message }));
+    return true;
+  }
   if (m.type === 'chatTabGet') {
     const id = m.tabId ?? sender.tab?.id;
     chatTabs().then(s => reply({ on: s.has(id) }));
@@ -892,9 +939,10 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
           chrome.runtime.sendMessage({ target: 'offscreen', type: 'restartDone' }).catch(() => {});
         });
     }
+    else if (m.type === 'volEnded') chrome.storage.session.remove('vol_' + m.tabId);
     else if (m.type === 'glossary') { glossary = { terms: m.terms || [], names: m.names || [] }; trCache.clear(); chrome.storage.session.set({ lcGlossary: glossary }); }
     else if (m.type === 'ended') {
-      closeOffscreen().then(() => setState({ status: m.error ? 'error' : 'idle', text: m.text || '已停止' }));
+      (m.busy ? Promise.resolve() : closeOffscreen()).then(() => setState({ status: m.error ? 'error' : 'idle', text: m.text || '已停止' }));
     }
     return;
   }

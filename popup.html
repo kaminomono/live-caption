@@ -26,12 +26,18 @@
     <select id="engine">
       <option value="google">Google 翻譯</option><option value="llama">本機 llama-server</option><option value="api">雲端 AI API</option><option value="deepl">DeepL</option><option value="off">不翻譯</option>
     </select></div>
+  <div class="row"><label>字幕顯示</label>
+    <select id="display"><option value="float">網頁內懸浮框</option><option value="pip">獨立懸浮視窗</option><option value="off">隱藏</option></select></div>
   <div class="row"><label title="所有分頁共用:翻譯方式與總開關">聊天室(全部)</label>
     <select id="chat"><option value="off">不翻譯</option><option value="auto">全部自動翻譯</option><option value="button">點「譯」才翻</option></select></div>
   <div class="row"><label title="只影響目前這個分頁">此分頁</label>
     <button id="chatTab" style="flex:1;width:auto;margin:0;padding:4px">-</button></div>
-  <div class="row"><label>字幕顯示</label>
-    <select id="display"><option value="float">網頁內懸浮框</option><option value="pip">獨立懸浮視窗</option><option value="off">隱藏</option></select></div>
+  <div class="row"><label title="只影響目前這個分頁;辨識用原始音量,不受影響">音量</label>
+    <input type="range" id="vol" min="0" max="600" step="5" value="100" style="flex:1;margin:0">
+    <span id="volTxt" style="width:42px;text-align:right;font-size:12px">100%</span>
+    <button id="volReset" title="回到 100%(放掉聲音擷取)" style="width:auto;margin:0 0 0 4px;padding:2px 6px">↺</button></div>
+  <div style="font-size:11px;color:#888;margin:-4px 0 6px">音量快速鍵:選單開著時按 0~6 → 0%、100%~600%</div>
+  <div id="volMsg" style="display:none;font-size:11px;color:#e57373;margin:-4px 0 6px"></div>
   <button id="panel">開啟歷史面板</button>
   <button id="options">設定</button>
   <div class="hint">快捷鍵:Alt+Shift+C 開始/停止、Alt+Shift+V 顯示/隱藏字幕、Alt+Shift+P(網頁上)開關獨立懸浮視窗<br>語言變更需重新開始才會生效</div>

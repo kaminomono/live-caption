@@ -1,5 +1,10 @@
-// offscreen 文件:擷取分頁音訊 → 16kHz PCM → WebSocket 傳給本機字幕服務
-let stream = null, ctx = null, node = null, ws = null;
+// offscreen 文件:擷取分頁音訊
+//   1. 播放:原始聲音 → 音量(0~600%)→ 防爆音限幅 → 喇叭(擷取後分頁會被靜音,必須接回來)
+//   2. 字幕:原始聲音 → 16kHz PCM → WebSocket 傳給本機字幕服務(不受音量影響)
+// 同一個分頁只能被擷取一次,所以音量與字幕共用同一份擷取;可同時有多個分頁在調音量,字幕一次一個分頁
+const caps = new Map();   // tabId → { stream, ctx, src, gain, comp, vol }
+let capTab = null;        // 正在做字幕的分頁
+let node = null, ws = null;
 let settings = null, ready = false, running = false, retryTimer = null;
 // 卡住偵測:連線後 10 秒沒收到任何訊息就重連;連續 30 秒連不上時請背景強制重啟服務
 let openTimer = null, failSince = 0, restartAsked = false;
@@ -8,31 +13,86 @@ function post(type, data = {}) {
   chrome.runtime.sendMessage({ from: 'offscreen', type, ...data }).catch(() => {});
 }
 
-chrome.runtime.onMessage.addListener(m => {
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.target !== 'offscreen') return;
-  if (m.type === 'start') start(m.streamId, m.settings).catch(e => end('擷取失敗:' + e.message, true));
+  if (m.type === 'start') start(m.tabId, m.streamId, m.settings).catch(e => end('擷取失敗:' + e.message, true));
   else if (m.type === 'stop') end('已停止');
   else if (m.type === 'restartDone') { restartAsked = false; failSince = Date.now(); if (running && !ws) connect(); }
+  // ---- 音量 ----
+  else if (m.type === 'has') { reply({ has: caps.has(m.tabId) }); return; }
+  else if (m.type === 'busy') { reply({ busy: caps.size > 0, tabs: [...caps.keys()] }); return; }
+  else if (m.type === 'volume') {
+    volume(m.tabId, m.streamId, m.vol).then(() => reply({ ok: true }), e => reply({ ok: false, error: e.message }));
+    return true;
+  }
 });
 
-async function start(streamId, set) {
-  settings = set;
-  stream = await navigator.mediaDevices.getUserMedia({
+// 取得(或建立)分頁的擷取;已擷取的分頁不需要 streamId
+async function capture(tabId, streamId) {
+  if (caps.has(tabId)) return caps.get(tabId);
+  if (!streamId) throw new Error('沒有擷取權限,請重新點一次');
+  const stream = await navigator.mediaDevices.getUserMedia({
     audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId } },
     video: false
   });
-  ctx = new AudioContext();
+  const ctx = new AudioContext();
   const src = ctx.createMediaStreamSource(stream);
-  // 擷取分頁音訊後分頁會被靜音,必須把聲音接回喇叭
-  src.connect(ctx.destination);
-  await ctx.audioWorklet.addModule('pcm-worklet.js');
-  node = new AudioWorkletNode(ctx, 'pcm-downsampler');
+  const gain = ctx.createGain();
+  // 限幅:音量超過 100% 時才壓住峰值,100% 以下 ratio 1 等於不處理
+  const comp = ctx.createDynamicsCompressor();
+  comp.knee.value = 0; comp.attack.value = 0.003; comp.release.value = 0.25;
+  src.connect(gain); gain.connect(comp); comp.connect(ctx.destination);
+  const c = { stream, ctx, src, gain, comp, vol: 1 };
+  caps.set(tabId, c);
+  setVol(c, 1);
+  stream.getAudioTracks()[0].addEventListener('ended', () => {
+    release(tabId, true);
+    if (tabId === capTab) end('分頁音訊已中斷');
+    post('volEnded', { tabId });
+  });
+  return c;
+}
+
+function setVol(c, vol) {
+  c.vol = Math.max(0, Math.min(6, vol));
+  c.gain.gain.setTargetAtTime(c.vol, c.ctx.currentTime, 0.03);
+  const boost = c.vol > 1;
+  c.comp.threshold.value = boost ? -1 : 0;
+  c.comp.ratio.value = boost ? 20 : 1;
+}
+
+async function volume(tabId, streamId, vol) {
+  if (!caps.has(tabId)) {
+    if (vol === 1) return;            // 沒擷取又是 100%:什麼都不用做
+    await capture(tabId, streamId);
+  }
+  setVol(caps.get(tabId), vol);
+  if (vol === 1 && tabId !== capTab) release(tabId);   // 回到 100% 且沒做字幕:放掉擷取,分頁恢復原狀
+}
+
+// 放掉擷取(字幕還在用時不放,除非 force)
+function release(tabId, force = false) {
+  const c = caps.get(tabId);
+  if (!c || (!force && tabId === capTab && running)) return;
+  try { c.stream.getTracks().forEach(t => t.stop()); } catch {}
+  try { c.ctx.close(); } catch {}
+  caps.delete(tabId);
+}
+
+async function start(tabId, streamId, set) {
+  settings = set;
+  const c = await capture(tabId, streamId);
+  capTab = tabId;
+  // 同一個擷取(音量先開、之後開字幕)只載入一次,避免重複註冊 worklet
+  if (!c.worklet) { await c.ctx.audioWorklet.addModule('pcm-worklet.js'); c.worklet = true; }
+  node = new AudioWorkletNode(c.ctx, 'pcm-downsampler');
   node.port.onmessage = e => {
     if (ready && ws && ws.readyState === 1) ws.send(e.data);
   };
-  const mute = ctx.createGain(); mute.gain.value = 0;
-  src.connect(node); node.connect(mute); mute.connect(ctx.destination);
-  stream.getAudioTracks()[0].addEventListener('ended', () => end('分頁音訊已中斷'));
+  // 字幕吃的是原始聲音(音量之前),輸出接到靜音避免重複播放
+  const mute = c.ctx.createGain(); mute.gain.value = 0;
+  c.src.connect(node); node.connect(mute); mute.connect(c.ctx.destination);
+  node.__mute = mute;
   running = true;
   connect();
 }
@@ -84,15 +144,19 @@ function retry(text) {
   retryTimer = setTimeout(connect, 3000);
 }
 
+// 結束字幕;分頁若還在調音量(不是 100%)就保留擷取,聲音不中斷
 function end(text, error = false) {
-  if (!running && !stream) { post('ended', { text, error }); return; }
+  if (!running && capTab == null) { post('ended', { text, error }); return; }
   running = false; ready = false;
   clearTimeout(retryTimer); clearTimeout(openTimer);
   failSince = 0; restartAsked = false;
   try { ws && ws.send(JSON.stringify({ type: 'stop' })); } catch {}
   try { ws && ws.close(); } catch {}
-  try { stream && stream.getTracks().forEach(t => t.stop()); } catch {}
-  try { ctx && ctx.close(); } catch {}
-  ws = stream = ctx = node = null;
-  post('ended', { text, error });
+  try { if (node) { node.port.onmessage = null; node.disconnect(); node.__mute && node.__mute.disconnect(); } } catch {}
+  const c = caps.get(capTab);
+  if (c) { try { c.src.disconnect(node); } catch {} }
+  const tab = capTab;
+  ws = node = null; capTab = null;
+  if (c && c.vol === 1) release(tab, true);
+  post('ended', { text, error, busy: caps.size > 0 });
 }
