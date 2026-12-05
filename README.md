@@ -143,8 +143,8 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 | [kotoba-whisper-v2.0](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-faster) | MIT |
 | [Haas-ja-v1.0](https://huggingface.co/third-intelligence/Haas-ja-v1.0) | Apache-2.0 |
 | [Qwen3](https://huggingface.co/Qwen/Qwen3-8B) | Apache-2.0 |
-| [HY-MT1.5](https://huggingface.co/tencent/HY-MT1.5-7B)（騰訊） | 依模型頁面的騰訊授權條款 |
-| [PLaMo 3 Translate](https://huggingface.co/pfnet/plamo-3-translate) | 依模型頁面的 PLaMo 授權條款 |
+| [HY-MT1.5](https://huggingface.co/tencent/HY-MT1.5-7B)（騰訊） | [Tencent HY Community License](https://huggingface.co/tencent/HY-MT1.5-7B/blob/main/License.txt)（不適用於歐盟、英國、南韓） |
+| [PLaMo 3 Translate 0.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b) | [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en) |
 | [Sakura-GalTransl-7B](https://huggingface.co/SakuraLLM/Sakura-GalTransl-7B-v3.7) | CC BY-NC-SA 4.0（**禁止商業使用**） |
 
 使用各翻譯服務（Google 翻譯、OpenAI、Anthropic、Google Gemini、DeepL 等）時，請遵守各服務的使用條款。本專案與上述專案及服務均無隸屬關係。

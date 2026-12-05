@@ -280,5 +280,6 @@
   本專案沒有內附第三方函式庫、執行檔或模型;faster-whisper(MIT)、CTranslate2(MIT)、
   OpenCC(Apache-2.0)、websockets(BSD-3-Clause)、speech.cpp(MIT)、llama.cpp(MIT)
   及各轉錄 / 翻譯模型由安裝程式或使用者自行下載,依各自原授權使用。
-  注意:Sakura-GalTransl 模型為 CC BY-NC-SA 4.0,禁止商業使用;HY-MT、PLaMo 依各模型頁面的授權條款。
+  注意:Sakura-GalTransl 模型為 CC BY-NC-SA 4.0,禁止商業使用;HY-MT 為 Tencent HY Community License
+  (不適用於歐盟、英國、南韓);PLaMo 3 Translate 為 PLaMo Community License。
   詳細清單見 README.md。
