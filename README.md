@@ -4,12 +4,13 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 
 完整功能說明請看 [說明書.txt](說明書.txt)。
 
-<!--
 ## 截圖
+
+> 截圖畫面擷取自 [白河しらせ](https://www.youtube.com/channel/UCpa3ff1zCBfEqua3xD9pXsg) 的 YouTube 直播，僅用於展示本擴充功能的效果；角色與直播內容的權利屬於原權利人，不在本專案 MIT 授權範圍內。
 
 **雙語字幕懸浮框**：直播畫面上的原文 + 譯文字幕，滑鼠移上去出現拖曳／縮放工具列
 
-![雙語字幕懸浮框](docs/screenshots/overlay.png)
+![雙語字幕懸浮框](docs/screenshots/overlay.webp)
 
 **獨立懸浮視窗**：字幕拖到瀏覽器外、永遠在最上層
 
@@ -26,7 +27,6 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 **設定頁**：轉錄模型、翻譯引擎、字幕樣式、修正字典
 
 ![設定頁](docs/screenshots/options.png)
--->
 
 ## 架構
 
@@ -121,7 +121,7 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 
 ## 授權
 
-本專案程式碼以 [MIT](LICENSE) 授權釋出。
+本專案程式碼以 [MIT](LICENSE) 授權釋出。`docs/screenshots/` 內的截圖含有第三方直播畫面，不適用 MIT 授權（見上方「截圖」說明）。
 
 本專案**沒有內附**任何第三方函式庫、執行檔或模型；以下元件由安裝程式或使用者自行下載，各自依其原授權使用：
 
