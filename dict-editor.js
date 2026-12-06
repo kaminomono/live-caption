@@ -160,12 +160,13 @@ const DictEditor = (() => {
     [...$('dlist').children].forEach(d => d.classList.toggle('on', d.firstChild.textContent === r.name));
     status('');
     draw();
+    loadSugg();
   }
 
   function draw() {
     const body = $('dbody'); body.textContent = '';
     const has = !!cur;
-    for (const id of ['vTable', 'vText', 'vTerms', 'dFilter', 'dAdd', 'dSave', 'dRevert']) $(id).disabled = !has;
+    for (const id of ['vTable', 'vText', 'vTerms', 'dFilter', 'dAdd', 'dSugg', 'dSave', 'dRevert']) $(id).disabled = !has;
     if (!has) { body.innerHTML = '<div id="dempty">請從左側選擇或新增字典</div>'; return; }
     $('vTable').classList.toggle('on', view === 'table');
     $('vText').classList.toggle('on', view === 'text');
@@ -315,6 +316,7 @@ const DictEditor = (() => {
     setDirty(false);
     if (r.errs && r.errs.length) status('已儲存,但有規則無效:' + r.errs.map(e => `第 ${e.line} 行 ${e.msg}`).join(';'), true);
     else status('已儲存。字幕轉錄中也會在下一句立即生效。');
+    loadSugg();   // 已加成規則的建議不再列出
     refreshList();
     if (view === 'table') drawTable();
     else if (view === 'terms') drawTerms();
@@ -355,6 +357,51 @@ const DictEditor = (() => {
     await refreshList(); draw();
   }
 
+  // ---------- 誤聽建議(字幕中疑似聽錯的字典詞)----------
+  let sugg = [], suggOpen = false;
+  async function loadSugg() {
+    if (!cur) return;
+    const r = await Srv.req({ type: 'dict_suggest', name: cur.name }).catch(() => null);
+    sugg = (r && r.items) || [];
+    $('dSugg').textContent = sugg.length ? `誤聽建議 (${sugg.length})` : '誤聽建議';
+    drawSugg();
+  }
+  function drawSugg() {
+    const box = $('dsugg');
+    box.style.display = suggOpen && cur ? '' : 'none';
+    if (!suggOpen || !cur) return;
+    box.textContent = '';
+    if (!sugg.length) { box.textContent = '目前沒有建議。開始字幕後,字幕裡出現和字典詞很像但寫法不同的字時會列在這裡。'; return; }
+    const head = document.createElement('div');
+    head.style.cssText = 'color:#aaa;font-size:12px;margin-bottom:4px';
+    head.textContent = '按「加入」會新增一條替換規則(記得儲存);「忽略」之後不再建議這個寫法。';
+    box.appendChild(head);
+    for (const it of sugg) {
+      const row = document.createElement('div'); row.className = 'sg';
+      const w = document.createElement('b'); w.textContent = it.wrong;
+      const a = document.createElement('span'); a.textContent = '→';
+      const r = document.createElement('i'); r.textContent = it.right;
+      const n = document.createElement('span'); n.textContent = '×' + it.n;
+      const ex = document.createElement('span'); ex.className = 'ex'; ex.textContent = it.ex; ex.title = it.ex;
+      const add = document.createElement('button'); add.textContent = '加入';
+      add.onclick = () => {
+        if (view !== 'table') switchView('table');
+        cur.rows.push(mk('替換', it.wrong, it.right, false, '誤聽建議'));
+        cur.tableEdited = true; setDirty(true); drawTable();
+        sugg = sugg.filter(x => x !== it); drawSugg();
+        status(`已加入「${it.wrong} => ${it.right}」,按儲存後生效`);
+      };
+      const ign = document.createElement('button'); ign.className = 'gray'; ign.textContent = '忽略';
+      ign.onclick = async () => {
+        await Srv.req({ type: 'dict_suggest_ignore', name: cur.name, wrong: it.wrong }).catch(() => null);
+        sugg = sugg.filter(x => x !== it); drawSugg();
+        $('dSugg').textContent = sugg.length ? `誤聽建議 (${sugg.length})` : '誤聽建議';
+      };
+      row.append(w, a, r, n, ex, add, ign);
+      box.appendChild(row);
+    }
+  }
+
   function addRule() {
     if (!cur) return;
     $('dFilter').value = '';
@@ -390,6 +437,7 @@ const DictEditor = (() => {
     $('vTerms').onclick = () => switchView('terms');
     $('dFilter').oninput = () => view === 'terms' ? drawTerms() : drawTable();
     $('dAdd').onclick = addRule;
+    $('dSugg').onclick = () => { suggOpen = !suggOpen; $('dSugg').classList.toggle('on', suggOpen); loadSugg(); };
     $('dSave').onclick = () => save();
     $('dRevert').onclick = () => { if (cur && confirm('放棄所有未儲存的修改?')) { setDirty(false); select_(cur.name, true); } };
     addEventListener('keydown', e => {

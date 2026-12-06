@@ -66,8 +66,14 @@ function chatTabShow(on) {
 let volBusy = false, volPending = null;
 function volShow(v) {
   $('vol').value = Math.round(v * 100);
-  $('volTxt').textContent = Math.round(v * 100) + '%';
+  $('volTxt').value = Math.round(v * 100);
   $('volTxt').style.color = v > 1 ? '#ffb74d' : v < 1 ? '#90caf9' : '';
+}
+// 設定音量(百分比),畫面與實際音量一起更新
+function volTo(pct) {
+  const v = Math.max(0, Math.min(600, Math.round(Number(pct) || 0))) / 100;
+  volShow(v);
+  volSend(v);
 }
 async function volSend(v) {
   volPending = v;
@@ -81,17 +87,32 @@ async function volSend(v) {
   }
   volBusy = false;
 }
-$('vol').oninput = e => { const v = e.target.value / 100; $('volTxt').textContent = e.target.value + '%'; volSend(v); };
-$('volReset').onclick = () => { volShow(1); volSend(1); };
-// 快速鍵:選單開著時按 0~6 → 音量 0%、100%、…、600%(焦點在下拉選單或輸入框時不攔截)
+$('vol').oninput = e => volTo(e.target.value);
+$('volReset').onclick = () => volTo(100);
+// 手動輸入 0~600:按 Enter 或離開輸入框才套用(避免輸入 300 的過程中先跳到 3%、30%)
+$('volTxt').onchange = e => volTo(e.target.value);
+$('volTxt').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); volTo(e.target.value); e.target.select(); } };
+$('volTxt').onfocus = e => e.target.select();
+// 刻度 0、100…600,點一下直接跳過去
+for (let p = 0; p <= 600; p += 100) {
+  const t = document.createElement('span');
+  t.textContent = p;
+  t.style.left = (p / 6) + '%';
+  t.onclick = () => volTo(p);
+  $('volTicks').appendChild(t);
+}
+// 快速鍵(焦點在下拉選單或輸入框時不攔截):
+//   0~6 → 音量 0%、100%、…、600%;← → 每次 5%,按住 Shift 每次 25%(不用先點音量條)
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey || e.altKey || e.metaKey || !/^[0-6]$/.test(e.key)) return;
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
   const t = document.activeElement;
   if (t && (t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type !== 'range') || t.tagName === 'TEXTAREA')) return;
-  e.preventDefault();
-  const v = Number(e.key);
-  volShow(v);
-  volSend(v);
+  if (/^[0-6]$/.test(e.key)) { e.preventDefault(); volTo(Number(e.key) * 100); return; }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();   // 焦點在音量條上時也由這裡處理,避免瀏覽器內建的再加一次
+    const step = (e.shiftKey ? 25 : 5) * (e.key === 'ArrowRight' ? 1 : -1);
+    volTo(Number($('vol').value) + step);
+  }
 });
 
 $('chatTab').onclick = async () => {

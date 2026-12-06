@@ -62,7 +62,7 @@ async function offscreenHas(tabId) {
 
 // ---------- 字幕服務(Native Messaging 啟動器) ----------
 const NATIVE_HOST = 'com.livecaption.server';
-const SERVER_VERSION = '1.5.1';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
+const SERVER_VERSION = '1.6.1';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
 
 function nativeCmd(msg) {
   return new Promise(res => {
@@ -136,6 +136,7 @@ function ensureLlama(set) {
     const t0 = Date.now(), wait = Math.max(10, Number(set.llamaWaitSec) || 180) * 1000;
     while (Date.now() - t0 < wait) {
       await new Promise(r => setTimeout(r, 1500));
+      keepAlive();
       h = await llamaHealth(set);
       if (h === 'ok') {
         broadcast({ type: 'notice', text: '本地 AI 已就緒' });
@@ -297,15 +298,23 @@ function sameLang(src, target) {
 
 // Google 免費端點沒有正式額度,短時間太多請求會被暫時封鎖(HTTP 429)
 // 所有 Google 請求(字幕、聊天室、備援)共用:每次至少間隔 GT_GAP 毫秒;被封鎖後冷卻 GT_COOL 毫秒,期間聊天室不送
-const GT_GAP = 300, GT_COOL = 60000;
-let gtChain = Promise.resolve(), gtLast = 0, gtCoolUntil = 0;
+// 實測(2026-12-06):連續約每秒 1.7 次、十幾次後就被封鎖,所以預設至少間隔 0.7 秒;
+// 被封鎖過一次後 10 分鐘內放慢到 1.5 秒
+const GT_GAP = 700, GT_GAP_SLOW = 1500, GT_COOL = 60000, GT_SLOW_MS = 10 * 60000;
+let gtChain = Promise.resolve(), gtLast = 0, gtCoolUntil = 0, gtSlowUntil = 0;
 const gtCooling = () => Math.max(0, Math.ceil((gtCoolUntil - Date.now()) / 1000));
+function gtBlocked(why) {
+  gtCoolUntil = Date.now() + GT_COOL;
+  gtSlowUntil = Date.now() + GT_SLOW_MS;
+  broadcast({ type: 'notice', text: 'Google 翻譯暫時限制請求,聊天室翻譯暫停 60 秒,之後 10 分鐘放慢翻譯速度' });
+  return new Error(`Google 暫時限制請求(${why}),約 60 秒後恢復`);
+}
 
 async function googleTranslate(text, target, src, chat) {
   if (chat && gtCooling()) throw new Error(`Google 暫時限制請求,約 ${gtCooling()} 秒後恢復`);
   // 排隊取得發送時間
   const slot = gtChain.then(async () => {
-    const wait = gtLast + GT_GAP - Date.now();
+    const wait = gtLast + (Date.now() < gtSlowUntil ? GT_GAP_SLOW : GT_GAP) - Date.now();
     if (wait > 0) await new Promise(r => setTimeout(r, wait));
     gtLast = Date.now();
   });
@@ -315,13 +324,12 @@ async function googleTranslate(text, target, src, chat) {
   const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&dt=t'
     + '&sl=' + encodeURIComponent(sl) + '&tl=' + encodeURIComponent(target) + '&q=' + encodeURIComponent(text);
   const r = await fetch(url);
-  if (r.status === 429 || r.status === 503) {
-    gtCoolUntil = Date.now() + GT_COOL;
-    broadcast({ type: 'notice', text: 'Google 翻譯暫時限制請求,聊天室翻譯暫停 60 秒' });
-    throw new Error(`Google 暫時限制請求(HTTP ${r.status}),約 60 秒後恢復`);
-  }
+  if (r.status === 429 || r.status === 503) throw gtBlocked('HTTP ' + r.status);
   if (!r.ok) throw new Error('Google 翻譯 HTTP ' + r.status);
-  const j = await r.json();
+  // 被封鎖時有時回 200 + 驗證網頁(不是翻譯結果),同樣當作被限制
+  const body = await r.text();
+  let j;
+  try { j = JSON.parse(body); } catch { throw gtBlocked('回傳驗證網頁'); }
   return (j[0] || []).map(x => x[0]).join('').trim();
 }
 
@@ -337,7 +345,8 @@ const EN_LANG = { 'zh-TW': 'Traditional Chinese', 'zh-CN': 'Chinese', ja: 'Japan
 const SAKURA_SYS = '你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，并联系上下文正确使用人称代词，注意不要混淆使役态和被动态的主语和宾语，不要擅自添加原文中没有的特殊符号，也不要擅自增加或减少换行。';
 
 // 長詞先比對,短詞若只是長詞的一部分就不重複帶入
-const BUILTIN_BY_LEN = [...LC_BUILTIN_TERMS].sort((a, b) => b[0].length - a[0].length);
+// 內建直播用語 + 遊戲詞表,長的在前(歌枠 命中就不再算 枠)
+const BUILTIN_BY_LEN = [...LC_BUILTIN_TERMS, ...LC_GAME_TERMS.map(([s, d]) => [s, d, ''])].sort((a, b) => b[0].length - a[0].length);
 
 function hitTerms(text, set, lang) {
   // 只帶入這一句實際出現的術語,提示詞才不會越來越長;使用者術語優先,內建直播用語補在後面
@@ -349,6 +358,85 @@ function hitTerms(text, set, lang) {
     }
   }
   return out.slice(0, 20);
+}
+
+// ---------- 送 Google 前鎖定用語 ----------
+// Google 會把直播用語照字面翻(赤スパ → 紅溫泉、推し → 猜測、エペ → 重劍):
+// 先把已知用語換成 [LCT0] 這類代號,翻完再換回指定譯法;代號被弄壞時改翻原文,不會掉字
+const KATA = /[\p{Script=Katakana}ー]/u;
+// 這些前綴的 配信 是「發送 / 發行」不是直播
+const HAISHIN_NOT_LIVE = /(?:メール|メルマガ|ニュース|データ|情報|電力|ガス|動画|音楽|映像|番組|楽曲|コンテンツ|新曲|アップデート)配信/u;
+
+function lockTerms(text, set, lang) {
+  const ja = lang === 'ja' || (!lang && /[\u3040-\u30ff]/.test(text));
+  const cand = [];
+  // 使用者術語表、已知專有名詞(保留原文)優先,內建用語只用在 日文 → 繁中
+  if (set.useGlossary) {
+    for (const t of glossary.terms) if (t.src && t.dst) cand.push([t.src, t.dst, 2]);
+    for (const n of glossary.names) if (n && n.length >= 2) cand.push([n, n, 2]);
+  }
+  if (set.builtinGlossary && ja && set.targetLang === 'zh-TW') {
+    for (const [src, dst] of BUILTIN_BY_LEN) if (!LC_LOCK_SKIP.has(src)) cand.push([src, dst, 1]);
+  }
+  // 「私の推し」整段鎖定,單鎖 推し 會變成「我的我推」
+  if (set.builtinGlossary && ja && set.targetLang === 'zh-TW') {
+    for (const m of text.matchAll(/(?:私|僕|俺|わたし|あたし|ぼく|うち)の推し(?![てたまなつ])/gu)) cand.push([m[0], '我推', 3]);
+  }
+  // 長的優先,同長度時使用者的優先
+  cand.sort((a, b) => b[0].length - a[0].length || b[2] - a[2]);
+  const spans = [];
+  for (const [src, dst] of cand) {
+    for (let at = text.indexOf(src); at >= 0; at = text.indexOf(src, at + 1)) {
+      const end = at + src.length;
+      if (spans.some(s => at < s.end && end > s.start)) continue;
+      // 片假名詞不能切在別的片假名字中間(エペ 不能命中 ヘッショ…之類較長的字)
+      if (KATA.test(src[0]) && KATA.test(text[at - 1] || '')) continue;
+      if (KATA.test(src[src.length - 1]) && KATA.test(text[end] || '')) continue;
+      if (src === '配信' && HAISHIN_NOT_LIVE.test(text.slice(Math.max(0, at - 6), end))) continue;
+      if (src === '推し' && /[てたまなつ]/.test(text[end] || '')) continue;   // 推して、推した 是動詞
+      spans.push({ start: at, end, dst });
+    }
+  }
+  if (!spans.length) return null;
+  spans.sort((a, b) => a.start - b.start);
+  let out = '', cur = 0;
+  spans.forEach((s, i) => { out += text.slice(cur, s.start) + `[LCT${i}]`; cur = s.end; });
+  out += text.slice(cur);
+  const restore = tr => {
+    const seen = new Set();
+    let r = String(tr || '').replace(/[\[［]\s*[LＬ][CＣ][TＴ]\s*([0-9０-９]+)\s*[\]］]/giu, (all, d) => {
+      const i = Number(d.normalize('NFKC'));
+      if (!spans[i] || seen.has(i)) return all;
+      seen.add(i);
+      return spans[i].dst;
+    });
+    if (seen.size !== spans.length || /[\[［]\s*[LＬ][CＣ][TＴ]/iu.test(r)) return null;   // 代號掉了或重複
+    // 只有中文 / 日文譯文才整理空白與重複字(英文等要保留字與字之間的空白)
+    if (!/^(zh|ja)/.test(set.targetLang)) return r;
+    for (const { dst } of spans) {
+      const d = dst.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // 代號換回後多出的空白:只拿掉「中文字 ↔ 中文字」之間的,英文譯名(Apex、紅色 SC)前後的空白保留
+      const cjk = '[\\u3400-\\u9fff\\u3000-\\u303f\\uff00-\\uffef]';
+      if (new RegExp('^' + cjk, 'u').test(dst)) r = r.replace(new RegExp(`(?<=${cjk})\\s+(?=${d})`, 'gu'), '');
+      if (new RegExp(cjk + '$', 'u').test(dst)) r = r.replace(new RegExp(`(?<=${d})\\s+(?=${cjk})`, 'gu'), '');
+      // Google 常把代號放到句首:「赤スパありがとう」→「紅色 SC 謝謝」,改回「謝謝紅色 SC」
+      if (/ありがと|感謝/.test(text)) r = r.replace(new RegExp(`(^|[,，。!！?？\\s])(${d})\\s*(謝謝|感謝)(你|您)?`, 'u'),
+        (all, pre, t, thx) => pre + thx + (/^[A-Za-z0-9]/.test(t) ? ' ' : '') + t);
+      // Google 在代號後重複最後兩個字(同時觀看人數人數);只處理 4 字以上的譯名,避免誤刪「直播播放」這類正常文字
+      if (dst.length >= 4 && /^[\u3400-\u9fff]{2}$/.test(dst.slice(-2))) r = r.split(dst + dst.slice(-2)).join(dst);
+    }
+    return r;
+  };
+  return { text: out, restore, n: spans.length };
+}
+
+async function googleLocked(text, set, lang) {
+  const lk = set.lockTerms !== false ? lockTerms(text, set, lang) : null;
+  if (lk) {
+    const r = lk.restore(await googleTranslate(lk.text, set.targetLang, lang, set.__chat));
+    if (r != null) return r;
+  }
+  return googleTranslate(text, set.targetLang, lang, set.__chat);
 }
 
 // 依預設組出 messages 與推論參數(格式依各模型官方說明)
@@ -663,11 +751,11 @@ async function translateUncached(text, lang, set) {
       return { ...r, by };
     } catch (e) {
       if (!set.llamaFallback) throw e;
-      return { tr: await googleTranslate(text, set.targetLang, lang, set.__chat), by: 'google',
+      return { tr: await googleLocked(text, set, lang), by: 'google',
                warn: `${ENGINE_NAME[set.engine]} 失敗,改用 Google:` + e.message, fbFrom: ENGINE_NAME[set.engine] };
     }
   }
-  return { tr: await googleTranslate(text, set.targetLang, lang, set.__chat), by: 'google' };
+  return { tr: await googleLocked(text, set, lang), by: 'google' };
 }
 
 // 取得 API 可用模型清單(設定頁用)
@@ -725,7 +813,7 @@ function schedulePreview(m) {
     pv.last = stable;
     const tok = ++pv.seq;
     try {
-      const r = set.engine === 'google' ? { tr: await googleTranslate(stable, set.targetLang, lang) }
+      const r = set.engine === 'google' ? { tr: await googleLocked(stable, set, lang) }
         : await llamaTranslate(stable, lang, set);
       let tr = r.tr || '';
       if (tr && set.engine !== 'google' && set.s2tPost && set.targetLang === 'zh-TW') tr = await toTrad(tr, set);
@@ -753,6 +841,15 @@ async function onFinal(m) {
   broadcast({ type: 'entry-update', id: m.id, tr, fix, err });
 }
 
+// 背景服務(service worker)閒置約 30 秒會被 Chrome 暫停,等候中的聊天室請求會被切斷;
+// 呼叫擴充功能 API 可重設閒置計時
+let keepAliveAt = 0;
+function keepAlive() {
+  if (Date.now() - keepAliveAt < 10000) return;
+  keepAliveAt = Date.now();
+  chrome.runtime.getPlatformInfo().catch(() => {});
+}
+
 // ---------- 聊天室 / 留言翻譯 ----------
 // 自動模式的訊息排隊翻譯:字幕優先、每秒上限、積太多丟掉舊的;按鈕翻譯插到最前面且不丟
 const chatQ = [];
@@ -776,10 +873,27 @@ function chatSet(set) {
            apiPreset: set.apiPreset === 'correct' ? 'generic' : set.apiPreset };
 }
 
+// 聊天室笑聲:整則只有笑聲直接對照;句尾的 ｗ / 草 / 笑 先拆掉,翻譯前面的句子再補「哈哈」
+// 草 只有接在句子後面才算笑聲(やばすぎて草),接在助詞後面是真的草(庭の草)
+const LAUGH_ONLY_W = /^[wｗＷ]{2,}[!！]*$/u;
+const LAUGH_ONLY_KUSA = /^(?:草+|大草原|草生える|草生えた|草不可避)[!！ｗw]*$/u;
+const LAUGH_TAIL = /\s*(?:(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー！!？?。…～〜])[wｗＷ]+|(?<=[\p{Script=Hiragana}\p{Script=Katakana}ー！!？?。…～〜])(?<![のをがはにともへやで])草+|(?<=[\p{Script=Hiragana}\p{Script=Katakana}ー！!？?])(?:笑|（笑）|\(笑\)))$/u;
+
 async function chatTranslate(text, manual, fresh) {
   const set = await lcLoad();
   const cs = chatSet(set);
   const tl = set.targetLang.toLowerCase().split('-')[0];
+  if (set.targetLang === 'zh-TW') {
+    if (LAUGH_ONLY_W.test(text)) return { tr: '哈哈哈', by: '短句' };
+    if (LAUGH_ONLY_KUSA.test(text)) return { tr: '笑死', by: '短句' };
+    const m = LAUGH_TAIL.exec(text);
+    const body = m ? text.slice(0, m.index).trim() : '';
+    if (body && chatGuessLang(body) === 'ja') {
+      const r = await chatTranslate(body, manual, fresh);
+      if (r.tr) return { ...r, tr: r.tr.replace(/[。.]$/u, '') + ' 哈哈' };
+      return r;
+    }
+  }
   const lang = chatGuessLang(text);
   if (lang === 'none') return { skip: true };
   // 直播常見短句(草、w、おつ…)直接對照
@@ -836,11 +950,12 @@ async function chatRun() {
   chatRunning = true;
   try {
     while (chatQ.length) {
+      keepAlive();   // 排隊很久(等本機模型載入等)時,避免背景服務被 Chrome 判定閒置而暫停
       const it = chatQ.shift();
       if (!it.manual) {
         const set = await lcLoad();
         let gap = 1000 / Math.max(0.2, Number(set.chatRate) || 2);
-        if (chatSet(set).engine === 'google') gap = Math.max(gap, 1000);   // 用 Google 時每秒最多 1 則,避免被封鎖
+        if (chatSet(set).engine === 'google') gap = Math.max(gap, 1500);   // 用 Google 時每 1.5 秒最多 1 則,避免被封鎖
         const wait = chatLast + gap - Date.now();
         if (wait > 0) await new Promise(r => setTimeout(r, wait));
         chatLast = Date.now();

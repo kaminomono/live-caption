@@ -38,6 +38,11 @@
   .seg button { background: #333; border-radius: 0; } .seg button.on { background: #1565c0; }
   .seg button:first-child { border-radius: 3px 0 0 3px; } .seg button:last-child { border-radius: 0 3px 3px 0; }
   #dbody { flex: 1; overflow: auto; padding: 8px 12px; }
+  #dsugg { max-height: 220px; overflow: auto; padding: 6px 12px; border-bottom: 1px solid #333; background: #1c2430; font-size: 13px; }
+  #dsugg .sg { display: flex; gap: 8px; align-items: center; padding: 3px 0; }
+  #dsugg .sg b { color: #ffb74d; } #dsugg .sg i { color: #81c784; font-style: normal; }
+  #dsugg .sg .ex { flex: 1; color: #888; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #dsugg .sg button { padding: 2px 8px; }
   #dtext { width: 100%; height: 100%; box-sizing: border-box; font: 13px Consolas, "MS Gothic", monospace; resize: none; }
   table { border-collapse: collapse; width: 100%; }
   th { text-align: left; color: #aaa; font-weight: normal; font-size: 12px; padding: 4px; position: sticky; top: -8px; background: #1b1b1b; }
@@ -111,7 +116,13 @@
 <div class="hint">停頓超過此長度視為一句結束。越短出字越快,但句子越零碎。</div>
 <div class="row"><label>單句上限 (秒)</label><input type="number" id="maxSec" min="4" max="30" step="1"></div>
 <div class="row"><label>VAD 門檻</label><input type="number" id="vadThreshold" min="0.1" max="0.9" step="0.05"></div>
-<div class="hint">背景音樂大時調高(0.6~0.7)可減少誤判;歌回想抓歌詞可調低。</div>
+<div class="hint">背景音樂大時調高(0.6~0.7)可減少誤判;歌回想抓歌詞可調低。開啟下面兩項後通常不必手動調整。</div>
+<div class="row"><label>自動調整辨識音量</label><input type="checkbox" id="agc"></div>
+<div class="hint">依最近 20 秒的說話音量自動放大偏小的聲音(最多 16 倍),主播忽大忽小、氣音、ASMR 也抓得到;很小聲時自動放寬 VAD 門檻。
+只影響辨識,不影響你聽到的音量。</div>
+<div class="row"><label>唱歌 / 背景音樂時也辨識</label><input type="checkbox" id="music"></div>
+<div class="hint">歌聲或音樂蓋過人聲時 VAD 常判斷不到語音;開啟後只要持續有聲音,每約 8 秒整段送辨識一次。
+這類段落沒有 VAD 把關,會用較嚴格的條件丟掉「可能沒有人聲」的結果,並略過與上一段相同的句子(純音樂常見的幻覺)。</div>
 
 <h2>YouTube 影片字幕模式</h2>
 <div class="row"><label>有字幕就只翻譯字幕</label><input type="checkbox" id="ccMode"><span class="hint" style="margin:0">影片與直播存檔有字幕時,直接翻譯字幕(人工字幕優先,沒有才用自動字幕),不聽音訊也不用 Whisper</span></div>
@@ -201,6 +212,7 @@
 </div>
 <div class="eng" data-eng="llama api">
 <div class="row"><label>內建直播用語</label><input type="checkbox" id="builtinGlossary"><span class="hint" style="margin:0">日→繁中時帶入內建的直播 / 遊戲用語(アーカイブ=直播存檔、切り抜き=精華剪輯…),你的術語表優先</span></div>
+<div class="row"><label>Google 用語鎖定</label><input type="checkbox" id="lockTerms"><span class="hint" style="margin:0">送 Google 前把內建用語、遊戲詞表、你的術語表換成代號,翻完換回指定譯法(避免 赤スパ → 紅溫泉、エペ → 重劍);代號壞掉時自動改翻原文</span></div>
 <div class="row"><label>使用翻譯術語表</label><input type="checkbox" id="useGlossary"><span class="hint" style="margin:0">把目前字典的「翻譯術語表」與熱詞帶進翻譯(在「修正字典」分頁編輯)</span></div>
 <div class="row" id="promptRow"><label>系統提示詞</label><textarea id="llamaPrompt"></textarea></div>
 </div>
@@ -224,7 +236,7 @@
 </select></div>
 <div class="row"><label>每秒最多</label><input type="number" id="chatRate" min="0.2" max="10" step="0.5"><span class="hint" style="margin:0">則(自動模式);積超過 30 則時丟掉較舊的,只翻最新的</span></div>
 <div class="hint" id="chatGoogleHint" style="display:none;color:#e0a000">⚠ Google 翻譯使用的是免費端點,沒有正式額度,短時間請求太多會被暫時封鎖(HTTP 429),
-連字幕翻譯也會一起失敗。保護措施:所有 Google 請求至少間隔 0.3 秒;聊天室用 Google 時每秒最多 1 則(上面設定更高也一樣);
+連字幕翻譯也會一起失敗。保護措施:所有 Google 請求至少間隔 0.7 秒;聊天室用 Google 時每 1.5 秒最多 1 則(上面設定更高也一樣);被擋過後 10 分鐘內自動放慢;
 被封鎖後聊天室暫停 60 秒,期間自動模式的訊息改放「譯」按鈕。熱鬧的聊天室建議用「點『譯』才翻」,或改用本機 llama。</div>
 <div class="row"><label>影片留言翻譯按鈕</label><input type="checkbox" id="commentTr"><span class="hint" style="margin:0">只有點了才翻,不受分頁開關限制</span></div>
 <div class="hint">「直播聊天室翻譯」適用 YouTube 直播聊天室、TwitCasting 播放頁旁的留言列表(直播、存檔)、Twitch 直播聊天室與影片回放留言;
@@ -288,11 +300,13 @@
       <span class="seg"><button id="vTable" class="on">表格</button><button id="vText">純文字</button><button id="vTerms">翻譯術語表</button></span>
       <input type="text" id="dFilter" placeholder="篩選…" style="flex:0 0 160px">
       <button class="gray" id="dAdd">＋ 新增規則</button>
+      <button class="gray" id="dSugg" title="字幕中疑似聽錯的字典詞,確認後才加入">誤聽建議</button>
       <span style="flex:1"></span>
       <span id="dirty"></span>
       <button class="gray" id="dRevert">放棄修改</button>
       <button id="dSave">儲存 (Ctrl+S)</button>
     </div>
+    <div id="dsugg" style="display:none"></div>
     <div id="dbody"><div id="dempty">請從左側選擇或新增字典</div></div>
     <div id="dstatus"></div>
   </div>

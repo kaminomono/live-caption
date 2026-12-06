@@ -16,6 +16,8 @@ const LC_DEFAULTS = {
   silenceMs: 600,            // 停頓多久視為一句結束
   maxSec: 12,                // 單句最長秒數
   vadThreshold: 0.5,
+  agc: true,                 // 辨識用自動增益:小聲、忽大忽小時自動放大(只影響辨識,不影響聽到的音量)
+  music: true,               // 唱歌 / 背景音樂蓋過人聲、VAD 判斷不到時,仍定期送辨識(結果較嚴格過濾)
 
   // YouTube 影片字幕模式
   ccMode: true,              // 影片(非直播)有字幕時只翻譯字幕,不聽音訊;人工字幕優先,沒有才用自動字幕
@@ -48,6 +50,7 @@ const LC_DEFAULTS = {
   apiPreset: 'generic',      // generic 翻譯 / correct 校正+翻譯
   deeplKey: '',
   skipSameLang: true,
+  lockTerms: true,           // 送 Google 前鎖定直播 / 遊戲用語與術語表,翻完換回指定譯法
   // 聊天室 / 留言翻譯(YouTube、TwitCasting、Twitch;與字幕獨立,不用開字幕也能用)
   chatTr: false,             // 直播聊天室翻譯
   chatMode: 'auto',          // auto 全部自動翻譯 / button 每則旁邊加「譯」按鈕,點了才翻

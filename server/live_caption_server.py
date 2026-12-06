@@ -2,8 +2,8 @@
 # 直播即時字幕 本機轉錄服務
 # 使用 FWhisperGUI 已安裝的 faster-whisper 環境與模型 (%LOCALAPPDATA%\FWhisperGUI)
 # 擴充功能經由 WebSocket 傳入 16kHz/mono/Int16 PCM,本服務以 VAD 斷句後轉錄並回傳文字
-import os, sys, json, time, site, asyncio, threading, glob, argparse, subprocess, shutil, io, wave, uuid, faulthandler
-import urllib.request, urllib.error
+import os, sys, json, time, site, asyncio, threading, glob, argparse, subprocess, shutil, io, wave, uuid, faulthandler, collections
+import urllib.request, urllib.error, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
 os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
@@ -12,7 +12,7 @@ FW_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "
 MODEL_DIR = os.path.join(FW_DIR, "models")
 DICT_DIR = os.path.join(FW_DIR, "dicts")
 CONFIG_PATH = os.path.join(HERE, "server_config.json")
-SERVER_VERSION = "1.5.1"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
+SERVER_VERSION = "1.6.1"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
 SR = 16000
 
 DEFAULT_CONFIG = {
@@ -240,6 +240,116 @@ class DictCache:
         return dict(terms=self.terms, names=dict_names(self.rules, self.hot))
 
 
+# ---------- 誤聽詞建議 ----------
+# 比對字幕與字典裡的正確寫法(熱詞、替換規則的正確寫法、翻譯術語表原文):
+# 出現「很像但不一樣」的寫法(平假名 / 片假名不同、差 1~2 個字)就記下來,
+# 由使用者在設定頁確認後才加進修正字典。資料存在 server\suggest.json(每個字典最多 100 筆)
+SUGGEST_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "suggest.json")
+SKIP_CH = re.compile(r"[\s\W_]", re.UNICODE)
+
+
+def to_kata(s):
+    s = unicodedata.normalize("NFKC", s)
+    return "".join(chr(ord(c) + 0x60) if "ぁ" <= c <= "ゖ" else c for c in s)
+
+
+def lev(a, b):
+    if a == b: return 0
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+class Suggest:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.dirty = False
+        try:
+            with open(SUGGEST_PATH, encoding="utf-8") as f: self.data = json.load(f)
+        except Exception:
+            self.data = {}
+
+    def save(self):
+        with self.lock:
+            if not self.dirty: return
+            self.dirty = False
+            data = json.dumps(self.data, ensure_ascii=False)
+        try:
+            with open(SUGGEST_PATH, "w", encoding="utf-8") as f: f.write(data)
+        except OSError:
+            pass
+
+    def scan(self, dname, text, rules, hot, terms):
+        if not dname or not text: return
+        targets = set(hot) | {b for a, b in rules if not hasattr(a, "sub")} | {t.get("src", "") for t in terms}
+        known = {a for a, b in rules if not hasattr(a, "sub")}
+        d = self.data.setdefault(dname, {"items": {}, "ignore": []})
+        ign = set(d["ignore"])
+        ktext = to_kata(text)
+        chars = set(ktext)
+        found = {}
+        for t in targets:
+            n = len(t)
+            if n < 3 or n > 12 or t.isascii(): continue
+            kt = to_kata(t)
+            if sum(c in chars for c in set(kt)) < len(set(kt)) * 0.5:   # 快速排除:一半以上的字沒出現
+                continue
+            mask = set()
+            for m in re.finditer(re.escape(t), text):
+                mask.update(range(m.start(), m.end()))
+            lim = 1 if n <= 5 else 2
+            cand = []
+            for L in (n - 1, n, n + 1):
+                for i in range(0, len(text) - L + 1):
+                    w = text[i:i + L]
+                    if w == t or any(k in mask for k in range(i, i + L)) or SKIP_CH.search(w): continue
+                    kw = ktext[i:i + L]
+                    dist = lev(kw, kt)
+                    # 假名寫法不同(dist 0)或差一點點,而且頭或尾的字相同,才算「聽錯的同一個詞」
+                    if dist > lim or (kw[0] != kt[0] and kw[-1] != kt[-1]): continue
+                    cand.append((dist, abs(L - n), -L, i, L, w))
+            # 同一個位置只留最像的一個(差異最小、長度最接近正確寫法),互相重疊的不重複建議
+            used = set()
+            for dist, _, _, i, L, w in sorted(cand):
+                span = set(range(i, i + L))
+                if span & used: continue
+                used |= span
+                if w in known or w in ign or w in targets: continue
+                if w not in found or dist < found[w][1]:
+                    found[w] = (t, dist)
+        if not found: return
+        with self.lock:
+            items = d["items"]
+            for w, (t, dist) in found.items():
+                it = items.setdefault(w, {"right": t, "n": 0, "ex": ""})
+                it["right"] = t; it["n"] += 1; it["ex"] = text[:80]; it["t"] = time.time()
+            if len(items) > 100:   # 只留最近的 100 筆
+                for k in sorted(items, key=lambda k: items[k].get("t", 0))[:len(items) - 100]:
+                    items.pop(k, None)
+            self.dirty = True
+
+    def items(self, dname, rules):
+        known = {a for a, b in rules if not hasattr(a, "sub")}
+        d = self.data.get(dname) or {"items": {}}
+        out = [dict(wrong=w, **v) for w, v in d["items"].items() if w not in known]
+        return sorted(out, key=lambda x: (-x["n"], -x.get("t", 0)))[:50]
+
+    def ignore(self, dname, wrong):
+        with self.lock:
+            d = self.data.setdefault(dname, {"items": {}, "ignore": []})
+            d["items"].pop(wrong, None)
+            if wrong not in d["ignore"]: d["ignore"] = (d["ignore"] + [wrong])[-500:]
+            self.dirty = True
+        self.save()
+
+
+SUG = Suggest()
+
+
 def list_dicts():
     return sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(DICT_DIR, "*.txt")))
 
@@ -280,6 +390,13 @@ def dict_op(m):
         return dict(type="converted", text=conv.convert(m.get("text") or "") if conv else m.get("text"), ok=bool(conv))
     name, path = dict_path(m.get("name"))
     tpath = path[:-4] + ".terms"
+    if t == "dict_suggest":
+        dc = DictCache(name); r, h = dc.get()
+        SUG.save()
+        return dict(type="dict_suggest", name=name, items=SUG.items(name, r))
+    if t == "dict_suggest_ignore":
+        SUG.ignore(name, m.get("wrong") or "")
+        return dict(type="dict_suggest_ignored", name=name, ok=True)
     if t == "dict_glossary":
         dc = DictCache(name); dc.get()
         return dict(type="glossary", **dc.glossary())
@@ -571,6 +688,64 @@ def is_garbage(text, audio_sec=None, speech_sec=None):
     return False
 
 
+class Leveler:
+    """辨識用自動增益(只影響辨識,不影響使用者聽到的聲音)。
+    依最近 20 秒「有聲音的片段」估計說話音量,把偏小的聲音放大到固定水準:
+    主播講話忽大忽小、ASMR 氣音、背景音樂蓋過人聲時,語音偵測與辨識都比較抓得到。"""
+    FRAME = 800            # 50 ms
+    FLOOR = 0.0008         # 約 -62 dBFS 以下當作無聲,不拿來估計音量(避免把底噪放大)
+    TARGET = 0.15          # 說話音量放大到約 -16 dBFS
+    MAX_GAIN = 16.0        # 最多放大 24 dB
+    QUIET = 0.01           # 說話音量低於約 -40 dBFS 視為「很小聲」(氣音、ASMR)
+
+    def __init__(self):
+        self.hist = collections.deque(maxlen=400)    # 20 秒的每格音量
+        self.rest = np.zeros(0, dtype=np.float32)
+        self.gain = 1.0
+        self.level = 0.0
+
+    def feed(self, a):
+        x = np.concatenate([self.rest, a]) if len(self.rest) else a
+        n = len(x) // self.FRAME
+        if n:
+            f = x[:n * self.FRAME].reshape(n, self.FRAME)
+            self.hist.extend(np.sqrt((f * f).mean(axis=1)).tolist())
+        self.rest = x[n * self.FRAME:]
+
+    def update(self):
+        act = [v for v in self.hist if v > self.FLOOR]
+        # 有聲音的時間不到 3 秒:先不調整(實測一開始資料太少時會一下衝到 15 倍,連雜音一起放大)
+        if len(act) < 60:
+            return self.gain
+        self.level = float(np.percentile(act, 90))
+        want = min(self.MAX_GAIN, max(1.0, self.TARGET / max(self.level, 1e-6)))
+        if want > self.gain:
+            self.gain = min(want, self.gain * 1.25)   # 往上每 0.25 秒最多 +25%(1 倍到 16 倍約 3 秒)
+        else:
+            self.gain = 0.5 * self.gain + 0.5 * want  # 往下較快(突然變大聲時避免爆掉)
+        return self.gain
+
+    def apply(self, x):
+        if self.gain <= 1.01:
+            return x
+        return np.clip(x * self.gain, -1.0, 1.0)
+
+    @property
+    def quiet(self):
+        return 0 < self.level < self.QUIET
+
+
+def sound_ratio(audio, level=0.0):
+    """「夠大聲」的格子比例(原始音量)。level = 最近的說話音量;只算距離說話音量 10 dB 以內的聲音:
+    歌聲跟說話差不多大聲會算進來,比人聲小很多的背景音樂、ASMR 音效不算(實測雜談 / ASMR 不加這條會一直觸發)"""
+    n = len(audio) // Leveler.FRAME
+    if not n:
+        return 0.0
+    f = audio[:n * Leveler.FRAME].reshape(n, Leveler.FRAME)
+    thr = max(0.003, level * 0.3)
+    return float((np.sqrt((f * f).mean(axis=1)) > thr).mean())
+
+
 class LocalAgreement:
     """連續兩次暫定辨識結果的共同開頭視為「已確定」,避免暫定字幕一直跳動"""
 
@@ -591,7 +766,7 @@ class LocalAgreement:
         self.prev = self.confirmed = ""
 
 
-def transcribe(audio, sess, final):
+def transcribe(audio, sess, final, music=False):
     m = MODEL["obj"]
     rules, hot = sess.dict.get()
     if MODEL["kind"] == "haas":
@@ -621,6 +796,9 @@ def transcribe(audio, sess, final):
     out = []
     for s in segs:
         if final and getattr(s, "no_speech_prob", 0) > 0.6 and getattr(s, "avg_logprob", 0) < -1.0:
+            continue
+        # 唱歌 / 背景音樂段落:沒有 VAD 把關,更嚴格地丟掉「可能沒有人聲」的片段
+        if music and (getattr(s, "no_speech_prob", 0) > 0.45 or getattr(s, "avg_logprob", 0) < -1.2):
             continue
         out.append(s.text.strip())
     text = "".join(out) if (info.language in ("ja", "zh", "yue", "ko", "th")) else " ".join(out)
@@ -704,7 +882,8 @@ class Session:
         self.silence_ms = int(opt.get("silence_ms", 600))
         self.max_sec = float(opt.get("max_sec", 12))
         self.threshold = float(opt.get("vad_threshold", 0.5))
-        self.dict = DictCache(opt.get("dict") or "")
+        self.dict_name = opt.get("dict") or ""
+        self.dict = DictCache(self.dict_name)
         self.buf = np.zeros(0, dtype=np.float32)
         self.base = 0          # buf[0] 對應的串流樣本位置
         self.total = 0
@@ -714,6 +893,11 @@ class Session:
         self.last_partial = 0.0
         self.la = LocalAgreement()
         self.haas_keywords = bool(opt.get("haas_keywords", True))
+        # 自動適應:辨識用自動增益、唱歌 / 背景音樂時 VAD 判不到人聲也定期送辨識
+        self.agc = bool(opt.get("agc", True))
+        self.music = bool(opt.get("music", True))
+        self.lev = Leveler()
+        self.music_last = ""
         self.slow = 0           # 連續辨識過慢的次數
         self.closed = False
 
@@ -751,14 +935,35 @@ async def processor(sess):
         if n - last_len < int(0.25 * SR):
             continue
         last_len = n
-        buf = sess.buf.copy()
         base = sess.base
+        raw = sess.buf.copy()
+        # 自動增益:VAD 與辨識都用放大後的聲音;很小聲(氣音、ASMR)時再放寬 VAD 門檻
+        sess.lev.update()     # 說話音量估計也給「唱歌 / 背景音樂」判斷用,關掉自動增益時同樣要算
+        if sess.agc:
+            buf = sess.lev.apply(raw)
+            thr = max(0.25, sess.threshold - 0.15) if sess.lev.quiet else sess.threshold
+        else:
+            buf, thr = raw, sess.threshold
         try:
-            segs = await infer(sess, vad_segments, buf, sess.silence_ms, sess.threshold)
+            segs = await infer(sess, vad_segments, buf, sess.silence_ms, thr)
         except Exception as e:
             await send(sess.ws, type="error", msg=f"VAD 失敗: {e}")
             continue
         if not segs:
+            # 唱歌 / 背景音樂很大聲時 VAD 常判斷不到人聲:持續有聲音就先累積,滿一段直接送辨識
+            if sess.music and sound_ratio(raw[-int(2 * SR):], sess.lev.level) >= 0.6:
+                if n >= min(maxn, int(8 * SR)):
+                    if sound_ratio(raw, sess.lev.level) >= 0.6:
+                        await music_chunk(sess, buf, base, n)
+                    else:
+                        trim(sess, base, n - int(2 * SR))   # 前面大多安靜:只留最後 2 秒繼續累積
+                    last_len = len(sess.buf)
+                continue
+            # 音樂剛停:前面累積的那段(2 秒以上、大多有聲音)也送辨識,避免最後幾秒歌詞被丟掉
+            if sess.music and n >= int(2.5 * SR) and sound_ratio(raw[:-int(SR)], sess.lev.level) >= 0.6:
+                await music_chunk(sess, buf, base, n)
+                last_len = len(sess.buf)
+                continue
             # 沒有語音:只保留最後 0.5 秒,避免切到句首
             keep = int(0.5 * SR)
             if n > keep:
@@ -789,6 +994,7 @@ async def processor(sess):
             sess.la.reset()
             await push_glossary(sess)
             if text and not is_garbage(text, len(chunk) / SR, speech_sec):
+                suggest_scan(sess, text)
                 sess.prev_text = text
                 await send(sess.ws, type="final", id=sess.seq, text=text, lang=lang,
                            start=round((base + a) / SR, 2), end=round((base + b) / SR, 2))
@@ -806,6 +1012,40 @@ async def processor(sess):
                     await send(sess.ws, type="partial", id=sess.seq + 1, text=text, stable=stable)
             except Exception:
                 pass
+
+
+async def music_chunk(sess, buf, base, n):
+    """VAD 判斷不到人聲、但一直有聲音的段落(唱歌、背景音樂蓋過人聲):整段送辨識,結果嚴格過濾"""
+    chunk = buf[:n]
+    t0 = time.time()
+    try:
+        text, lang = await infer(sess, transcribe, chunk, sess, True, True, audio_sec=len(chunk) / SR)
+    except Exception as e:
+        await send(sess.ws, type="error", msg=f"轉錄失敗: {e}")
+        text, lang = "", None
+    await check_speed(sess, time.time() - t0, len(chunk) / SR)
+    trim(sess, base, n)
+    sess.last_partial = time.time()
+    # 純音樂常產生同一句幻覺:和上一段一樣就丟掉;太短(1 個字)也不採用
+    core = re.sub(r"[\W_]+", "", text or "", flags=re.UNICODE)
+    if not text or len(core) < 2 or core == sess.music_last or is_garbage(text, len(chunk) / SR, None):
+        return
+    sess.music_last = core
+    suggest_scan(sess, text)
+    sess.seq += 1
+    sess.la.reset()
+    await push_glossary(sess)
+    sess.prev_text = text
+    await send(sess.ws, type="final", id=sess.seq, text=text, lang=lang, music=True,
+               start=round(base / SR, 2), end=round((base + n) / SR, 2))
+
+
+def suggest_scan(sess, text):
+    try:
+        rules, hot = sess.dict.get()
+        SUG.scan(sess.dict_name, text, rules, hot, sess.dict.terms)
+    except Exception as e:
+        log(f"誤聽建議比對失敗:{e}")
 
 
 def partial_interval():
@@ -869,6 +1109,7 @@ async def handle(ws):
                 if sess is None:
                     continue
                 a = np.frombuffer(msg, dtype=np.int16).astype(np.float32) / 32768.0
+                sess.lev.feed(a)
                 sess.buf = np.concatenate([sess.buf, a])
                 sess.total += len(a)
                 # 推論跟不上時避免緩衝無限增長(保留 60 秒)
@@ -940,6 +1181,7 @@ async def handle(ws):
         log(f"連線中斷: {e}")
     finally:
         if sess: sess.closed = True; SESSIONS.discard(sess)
+        SUG.save()   # 誤聽建議寫回 suggest.json
         if task: task.cancel()
         if sess: log(f"結束: {peer}")   # 字典操作、簡轉繁等短連線不記錄
 

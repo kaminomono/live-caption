@@ -1,4 +1,4 @@
-# 直播即時字幕（live-caption）v1.11.2
+# 直播即時字幕（live-caption）v1.12.4
 
 Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取瀏覽器分頁的聲音，交給本機的 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 即時轉成文字，再用 Google 翻譯、本機 llama-server、雲端 AI API 或 DeepL 翻譯成**雙語字幕**，顯示在網頁內懸浮框或獨立懸浮視窗，並在側邊面板保留整場紀錄。YouTube、ツイキャス（TwitCasting）、Twitch 或任何有聲音的分頁都能用；另外也能翻譯直播聊天室與影片留言。
 
@@ -24,7 +24,7 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 
 ![聊天室翻譯](docs/screenshots/chat-translate.png)
 
-**工具列選單**：開始 / 停止字幕、切換語言與翻譯引擎、聊天室翻譯開關、分頁音量（0～600%）
+**工具列選單**：開始 / 停止字幕、切換語言與翻譯引擎、聊天室翻譯開關、分頁音量（0～600%，可拖曳、點刻度或直接輸入）
 
 ![工具列選單](docs/screenshots/popup.png)
 
@@ -73,7 +73,7 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 | Alt+Shift+V | 顯示 / 隱藏字幕懸浮框（轉錄不中斷） |
 | Alt+Shift+P | 開啟獨立懸浮視窗（需在直播分頁上按） |
 
-工具列選單開著時，按數字 0～6 可快速把目前分頁音量設為 0%、100%…600%。
+工具列選單開著時，按數字 0～6 可快速把目前分頁音量設為 0%、100%…600%；← → 每次調整 5%（按住 Shift 每次 25%）。
 
 也可以點工具列圖示 →「開始字幕」。第一次會啟動服務並載入模型（數秒～數十秒），狀態變成「就緒」後開始出字。
 
@@ -82,12 +82,15 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 - **即時雙語字幕**：說話中先顯示暫定文字與預覽翻譯，說完約 1～2 秒出現正式字幕
 - **字幕顯示**：網頁內懸浮框（可拖曳、縮放、原文 / 譯文分開兩框）或獨立懸浮視窗（Document Picture-in-Picture，可拖到瀏覽器外）；字型、顏色、描邊、背景可自訂
 - **YouTube 影片字幕模式**：影片有字幕時直接翻譯字幕軌，依影片時間同步顯示，不必跑 Whisper；自動字幕會重組成完整句子
+- **自動適應辨識**：依說話音量自動放大偏小的聲音（氣音、ASMR 也抓得到），唱歌 / 背景音樂蓋過人聲時也會定時送辨識；只影響辨識，不改變你聽到的音量
 - **轉錄模型**：Whisper small～large-v3、large-v3-turbo，日文專用 kotoba-whisper-v2.0、Haas-JA
 - **翻譯引擎**：Google 翻譯（免設定）、本機 llama-server（HY-MT、Sakura、PLaMo 3、Qwen3 等提示詞預設）、雲端 AI API（OpenAI 相容 / Claude / Gemini）、DeepL API
 - **校正 + 翻譯**：LLM 一次完成 Whisper 錯字修正與翻譯
-- **修正字典與翻譯術語表**：替換 / 正規式 / 熱詞，固定人名與梗的譯法；內建約 50 個日文直播用語
+- **修正字典與翻譯術語表**：替換 / 正規式 / 熱詞，固定人名與梗的譯法；內建約 50 個日文直播用語與約 100 個遊戲詞表
 - **簡轉繁後處理**：OpenCC s2twp 轉成繁體與台灣用語
-- **聊天室 / 留言翻譯**：YouTube 直播聊天室與影片留言、TwitCasting 留言、Twitch 聊天室與回放留言
+- **Google 用語鎖定**：送 Google 翻譯前先把直播 / 遊戲用語與你的術語表換成代號，翻完再換回指定譯法，避免照字面亂翻（例：赤スパ → 紅色 SC）
+- **誤聽建議**：字幕出現和字典詞很像的寫法時自動記錄，在設定頁一鍵加成替換規則
+- **聊天室 / 留言翻譯**：YouTube 直播聊天室與影片留言、TwitCasting 留言、Twitch 聊天室與回放留言；ｗｗｗ、草等笑聲會翻成「哈哈」
 - **分頁音量控制**：每個分頁各自調整 0～600%，開不開字幕都能用；超過 100% 自動防爆音限幅，字幕辨識不受影響
 - **側邊歷史面板**：整場紀錄，點一句可複製，可匯出 SRT / TXT
 - **自動啟動本地 AI**：需要時自動啟動 llama-server，閒置後自動關閉
@@ -162,4 +165,4 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 
 | 功能 | 參考來源 | 原專案授權 |
 |---|---|---|
-| 採用 Kotoba-Whisper / Haas-JA、暫定文字的 LocalAgreement、常用短句對照、內建直播用語、幻覺過濾、推論資源限制 | [VocaLume](https://github.com/clark970417-eng/VocaLume)（Clark） | VocaLume Noncommercial License 1.0 |
+| 採用 Kotoba-Whisper / Haas-JA、暫定文字的 LocalAgreement、常用短句對照、內建直播用語、幻覺過濾、推論資源限制；v1.12.0 的 Google 用語鎖定、聊天室句尾笑聲處理、依音量調整的辨識門檻、誤聽詞建議、遊戲詞表 | [VocaLume](https://github.com/clark970417-eng/VocaLume)（Clark） | VocaLume Noncommercial License 1.0 |

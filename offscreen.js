@@ -111,7 +111,8 @@ function connect() {
       type: 'start', model: settings.model, compute_type: settings.computeType, language: settings.language, dict: settings.dict,
       partial: settings.partial, context: settings.context, silence_ms: settings.silenceMs,
       haas_keywords: settings.haasKeywords,
-      max_sec: settings.maxSec, vad_threshold: settings.vadThreshold
+      max_sec: settings.maxSec, vad_threshold: settings.vadThreshold,
+      agc: settings.agc, music: settings.music
     }));
   };
   ws.onmessage = e => {

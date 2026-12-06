@@ -110,8 +110,15 @@
   }
   const clean = s => s.replace(/\s+/g, ' ').trim();
 
-  function ask(text, manual, fresh, prio) {
-    return chrome.runtime.sendMessage({ type: 'chatTr', kind: CFG.kind, text, manual, fresh, prio }).catch(e => ({ err: e.message }));
+  // 背景服務被 Chrome 暫停 / 重啟時,等候中的請求會收到「message channel closed」:等 1 秒自動重試一次
+  async function ask(text, manual, fresh, prio) {
+    const send = () => chrome.runtime.sendMessage({ type: 'chatTr', kind: CFG.kind, text, manual, fresh, prio });
+    try { return await send(); }
+    catch (e) {
+      if (!/channel closed|Receiving end does not exist|message port closed/i.test(e.message)) return { err: e.message };
+      await new Promise(r => setTimeout(r, 1000));
+      return send().catch(e2 => ({ err: e2.message }));
+    }
   }
 
   // 重新翻譯按鈕(不用快取、插隊)

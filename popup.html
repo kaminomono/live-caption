@@ -12,6 +12,13 @@
   .row label { flex: 0 0 76px; color: #bbb; }
   select { flex: 1; background: #2b2b2b; color: #eee; border: 1px solid #555; border-radius: 3px; padding: 3px; }
   .hint { color: #888; font-size: 11px; margin-top: 6px; }
+  /* 音量刻度與數字輸入 */
+  #volTicks { position: relative; height: 14px; margin: 2px 8px 0; font-size: 11px; color: #888; }
+  #volTicks span { position: absolute; transform: translateX(-50%); cursor: pointer; line-height: 13px; }
+  #volTicks span::before { content: ''; position: absolute; left: 50%; top: -3px; width: 1px; height: 3px; background: #666; }
+  #volTicks span:hover { color: #ddd; }
+  #volTxt { flex: 0 0 52px; width: 52px; box-sizing: border-box; margin: 0; padding: 2px 3px; text-align: right; font-size: 12px; background: #2b2b2b; color: #eee; border: 1px solid #555; border-radius: 3px; }
+  #volTxt::-webkit-inner-spin-button { display: none; }
 </style></head>
 <body>
   <h1>🎙 直播即時字幕 <span id="ver" style="font-size:11px;color:#888;font-weight:normal"></span></h1>
@@ -32,11 +39,18 @@
     <select id="chat"><option value="off">不翻譯</option><option value="auto">全部自動翻譯</option><option value="button">點「譯」才翻</option></select></div>
   <div class="row"><label title="只影響目前這個分頁">此分頁</label>
     <button id="chatTab" style="flex:1;width:auto;margin:0;padding:4px">-</button></div>
-  <div class="row"><label title="只影響目前這個分頁;辨識用原始音量,不受影響">音量</label>
-    <input type="range" id="vol" min="0" max="600" step="5" value="100" style="flex:1;margin:0">
-    <span id="volTxt" style="width:42px;text-align:right;font-size:12px">100%</span>
-    <button id="volReset" title="回到 100%(放掉聲音擷取)" style="width:auto;margin:0 0 0 4px;padding:2px 6px">↺</button></div>
-  <div style="font-size:11px;color:#888;margin:-4px 0 6px">音量快速鍵:選單開著時按 0~6 → 0%、100%~600%</div>
+  <!-- 音量:第一行數值與重設,第二行音量條與刻度(整行寬度,刻度才不會擠在一起) -->
+  <div class="row" style="margin-bottom:2px"><label title="只影響目前這個分頁;辨識用原始音量,不受影響">音量</label>
+    <input type="number" id="volTxt" min="0" max="600" step="5" value="100" title="直接輸入 0~600 後按 Enter">
+    <span style="font-size:12px">%</span>
+    <span style="flex:1"></span>
+    <button id="volReset" title="回到 100%(放掉聲音擷取)" style="width:auto;margin:0;padding:2px 8px">↺ 100%</button></div>
+  <div style="margin:0 0 6px">
+    <input type="range" id="vol" min="0" max="600" step="5" value="100" style="width:100%;margin:0;display:block">
+    <!-- 刻度:點數字直接跳到該音量 -->
+    <div id="volTicks"></div>
+  </div>
+  <div style="font-size:11px;color:#888;margin:-2px 0 6px">快速鍵:← → ±5%(Shift ±25%)、數字 0~6 → 0~600%</div>
   <div id="volMsg" style="display:none;font-size:11px;color:#e57373;margin:-4px 0 6px"></div>
   <button id="panel">開啟歷史面板</button>
   <button id="options">設定</button>
