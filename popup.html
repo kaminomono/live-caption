@@ -22,6 +22,16 @@
 </style></head>
 <body>
   <h1>🎙 直播即時字幕 <span id="ver" style="font-size:11px;color:#888;font-weight:normal"></span></h1>
+  <!-- 有新版本時顯示 -->
+  <div id="upd" style="display:none;padding:6px 8px;border-radius:4px;background:#0d47a1;margin-bottom:10px">
+    <div id="updTxt" style="margin-bottom:4px"></div>
+    <div style="display:flex;gap:4px">
+      <button id="updRun" style="margin:0;padding:4px;background:#1976d2" title="在新視窗執行資料夾裡的 更新.bat">立即更新</button>
+      <button id="updReload" style="margin:0;padding:4px" title="更新完成後按這裡載入新版本(會停止目前的字幕)">重新載入擴充功能</button>
+      <button id="updLog" style="margin:0;padding:4px;flex:0 0 52px" title="在 GitHub 查看更新內容">內容</button>
+    </div>
+    <div id="updMsg" style="font-size:11px;color:#bbdefb;margin-top:4px"></div>
+  </div>
   <div id="status">-</div>
   <button id="toggle">開始字幕</button>
   <div class="row"><label>語言</label>

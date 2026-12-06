@@ -1,4 +1,4 @@
-# 直播即時字幕（live-caption）v1.12.4
+# 直播即時字幕（live-caption）v1.13.0
 
 Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取瀏覽器分頁的聲音，交給本機的 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 即時轉成文字，再用 Google 翻譯、本機 llama-server、雲端 AI API 或 DeepL 翻譯成**雙語字幕**，顯示在網頁內懸浮框或獨立懸浮視窗，並在側邊面板保留整場紀錄。YouTube、ツイキャス（TwitCasting）、Twitch 或任何有聲音的分頁都能用；另外也能翻譯直播聊天室與影片留言。
 
@@ -63,7 +63,18 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 
 **移動資料夾後要重跑一次 `server\安裝服務啟動器.bat`**。不想自動啟動服務時，可改成手動執行 `server\啟動字幕服務.bat`；移除啟動器請執行 `server\移除服務啟動器.bat`。
 
-更新：覆蓋檔案後在擴充功能卡片上按「重新載入」（↻），再重新整理已開啟的直播分頁。
+## 更新
+
+有新版本時，工具列選單上方會出現「⬆ 有新版本」提示（每 6 小時檢查一次 GitHub，可在設定頁「更新」關閉或立即檢查）。
+
+1. 按提示裡的「立即更新」，或直接雙擊資料夾裡的 **`更新.bat`**
+   - 用 `git clone` 下載的資料夾：自動執行 `git pull`
+   - 下載 ZIP 解壓縮的資料夾：自動下載最新 ZIP 覆蓋程式檔，保留 `server_config.json` 等個人設定
+   - 如果這次更新改了執行環境的安裝項目，會提示重新執行 `server\安裝服務啟動器.bat`
+2. 完成後按工具列選單的「重新載入擴充功能」，或到 `chrome://extensions` 按 ↻
+3. 重新整理已開啟的直播分頁
+
+設定、修正字典與服務啟動器都會保留（擴充功能 ID 固定，資料夾位置也沒變），不用重新安裝；字幕服務偵測到新版本會自動重新啟動。
 
 ## 使用
 
@@ -109,11 +120,13 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 ├─ yt-hook.js / yt-cc.js           YouTube 影片字幕模式
 ├─ chat-tr.js / chat-tr.css        聊天室 / 影片留言翻譯
 ├─ icons/                          圖示
+├─ 更新.bat                        一鍵更新到 GitHub 最新版本
 ├─ server/
 │  ├─ live_caption_server.py       轉錄服務（WebSocket）
 │  ├─ native_host.py / .bat        服務啟動器（由瀏覽器透過 Native Messaging 呼叫）
 │  ├─ setup_env.py                 環境檢查與套件安裝
 │  ├─ install_host.py              註冊啟動器
+│  ├─ update.ps1                   更新腳本（由 更新.bat 呼叫）
 │  ├─ server_config.json           服務設定（連接埠、預設模型、裝置、精度…）
 │  ├─ 安裝服務啟動器.bat           安裝 / 修復環境 + 註冊啟動器
 │  ├─ 啟動字幕服務.bat             手動啟動服務

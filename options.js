@@ -87,6 +87,20 @@ const nat = async cmd => {
 $('srvLog').onclick = () => nat('open_log');
 $('srvFolder').onclick = () => nat('open_folder');
 $('toDicts').onclick = () => showPage('dicts');
+
+// ---------- 更新 ----------
+$('updNow').onclick = async () => {
+  const e = $('updState'); e.className = 'msg'; e.textContent = '檢查中…';
+  const r = await chrome.runtime.sendMessage({ type: 'updateCheck', force: true });
+  if (!r.ok) { e.className = 'msg bad'; e.textContent = r.error; return; }
+  e.textContent = r.newer ? `有新版本 v${r.latest}(目前 v${r.current})` : `已是最新版本(v${r.current})`;
+};
+$('updRunOpt').onclick = async () => {
+  const e = $('updState'); e.className = 'msg'; e.textContent = '開啟更新視窗中…';
+  const r = await chrome.runtime.sendMessage({ type: 'runUpdate' });
+  if (r.ok) e.textContent = '已開啟更新視窗;完成後到 chrome://extensions 按 ↻ 重新載入';
+  else { e.className = 'msg bad'; e.textContent = `無法自動執行(${r.error}),請手動執行資料夾裡的「更新.bat」`; }
+};
 $('resetFloat').onclick = () => chrome.storage.local.set({ floatRect: null, floatRect2: null }, flash);
 
 function labelModels(ready = []) {

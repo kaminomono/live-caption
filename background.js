@@ -1007,8 +1007,40 @@ async function volSet(tabId, vol) {
 }
 chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove('vol_' + id));
 
+// ---------- 新版本檢查 ----------
+// 讀 GitHub 上 main 分支的 manifest.json 比對版本號;只提示,不會自動下載或安裝
+const UPDATE_MANIFEST = 'https://raw.githubusercontent.com/kaminomono/live-caption/main/manifest.json';
+function verCmp(a, b) {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] || 0) - (y[i] || 0);
+    if (d) return d > 0 ? 1 : -1;
+  }
+  return 0;
+}
+async function checkUpdate(force = false) {
+  const set = await lcLoad();
+  if (!force && !set.updateCheck) return { ok: false, error: '已關閉檢查更新' };
+  const current = chrome.runtime.getManifest().version;
+  try {
+    const r = await fetch(UPDATE_MANIFEST, { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const latest = String((await r.json()).version || '');
+    if (!/^\d+(\.\d+)*$/.test(latest)) throw new Error('版本號格式不正確');
+    const info = { latest, checkedAt: Date.now() };
+    await chrome.storage.local.set({ updateInfo: info });
+    return { ok: true, current, ...info, newer: verCmp(latest, current) > 0 };
+  } catch (e) {
+    return { ok: false, current, error: '無法連線 GitHub:' + e.message };
+  }
+}
+chrome.alarms.get('updateCheck', a => { if (!a) chrome.alarms.create('updateCheck', { delayInMinutes: 1, periodInMinutes: 360 }); });
+chrome.alarms.onAlarm.addListener(a => { if (a.name === 'updateCheck') checkUpdate(); });
+
 // ---------- 訊息 ----------
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (m.type === 'updateCheck') { checkUpdate(!!m.force).then(reply); return true; }
+  if (m.type === 'runUpdate') { nativeCmd({ cmd: 'run_update' }).then(reply); return true; }
   if (m.type === 'volGet') {
     chrome.storage.session.get('vol_' + m.tabId).then(o => reply({ vol: o['vol_' + m.tabId] ?? 1 }));
     return true;

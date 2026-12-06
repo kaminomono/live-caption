@@ -126,3 +126,25 @@ $('display').onchange = e => {
 };
 $('panel').onclick = () => { chrome.sidePanel.open({ tabId: tab.id }).catch(() => chrome.sidePanel.open({ windowId: tab.windowId })); window.close(); };
 $('options').onclick = () => chrome.runtime.openOptionsPage();
+
+// ---------- 新版本提示 ----------
+function verNewer(a, b) {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
+  return false;
+}
+chrome.storage.local.get(['updateInfo', 'updateCheck'], o => {
+  const cur = chrome.runtime.getManifest().version, info = o.updateInfo;
+  if (o.updateCheck === false || !info || !verNewer(info.latest, cur)) return;
+  $('upd').style.display = '';
+  $('updTxt').textContent = `⬆ 有新版本 v${info.latest}(目前 v${cur})`;
+});
+$('updRun').onclick = async () => {
+  $('updMsg').textContent = '開啟更新視窗中…';
+  const r = await chrome.runtime.sendMessage({ type: 'runUpdate' }).catch(e => ({ ok: false, error: e.message }));
+  $('updMsg').textContent = r && r.ok
+    ? '已開啟更新視窗;完成後按「重新載入擴充功能」'
+    : `無法自動執行(${(r && r.error) || '未知錯誤'}),請手動執行擴充功能資料夾裡的「更新.bat」`;
+};
+$('updReload').onclick = () => chrome.runtime.reload();
+$('updLog').onclick = () => chrome.tabs.create({ url: 'https://github.com/kaminomono/live-caption/commits/main' });

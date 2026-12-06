@@ -79,6 +79,15 @@
 <div class="row"><label>顯示服務視窗</label><input type="checkbox" id="showConsole"><span class="hint" style="margin:0">除錯用:自動啟動時顯示主控台視窗(否則輸出寫到 server.log)</span></div>
 <div class="row"><label>服務位址</label><input type="text" id="serverUrl"></div>
 
+<h2>更新</h2>
+<div class="row"><label>檢查更新</label><input type="checkbox" id="updateCheck"><span class="hint" style="margin:0">每 6 小時檢查 GitHub 上是否有新版本,有的話在工具列選單提示(只提示,不會自動安裝)</span></div>
+<div class="row"><label></label>
+  <button id="updNow" class="gray">立即檢查</button>
+  <button id="updRunOpt" class="gray">執行更新</button>
+  <span id="updState" class="msg"></span>
+</div>
+<div class="hint">更新方式:執行擴充功能資料夾裡的「更新.bat」(或按上方「執行更新」),完成後到 chrome://extensions 按 ↻ 重新載入。設定、修正字典與服務啟動器都會保留。</div>
+
 <h2>轉錄</h2>
 <div class="row"><label>模型</label><select id="model"></select></div>
 <div class="row" id="haasRow"><label>Haas 自訂詞彙</label><input type="checkbox" id="haasKeywords"><span class="hint" style="margin:0">把修正字典的熱詞交給 Haas-JA 優先辨識(人名、梗)</span></div>

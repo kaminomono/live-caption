@@ -232,6 +232,14 @@ def main():
         elif cmd == "open_folder":
             os.startfile(HERE)
             r = dict(ok=True)
+        elif cmd == "run_update":
+            # 在新的主控台視窗執行根目錄的 更新.bat(更新完由使用者在瀏覽器重新載入擴充功能)
+            bat = os.path.join(os.path.dirname(HERE), "更新.bat")
+            if not os.path.exists(bat):
+                r = dict(ok=False, error="找不到 更新.bat")
+            else:
+                subprocess.Popen(["cmd", "/c", bat], cwd=os.path.dirname(HERE), creationflags=subprocess.CREATE_NEW_CONSOLE)
+                r = dict(ok=True)
         elif cmd == "open_dict_folder":
             d = os.path.join(os.environ.get("LOCALAPPDATA", ""), "FWhisperGUI", "dicts")
             os.makedirs(d, exist_ok=True)

@@ -5,6 +5,7 @@ const LC_DEFAULTS = {
   autoStart: true,           // 開始字幕時自動啟動服務(需先執行 server\安裝服務啟動器.bat)
   idleMin: 5,                // 沒有連線幾分鐘後服務自動關閉(釋放 VRAM),0 = 不關閉
   showConsole: false,        // 自動啟動時顯示服務主控台視窗(除錯用)
+  updateCheck: true,         // 每 6 小時檢查 GitHub 上是否有新版本,有的話在工具列選單提示
   model: 'large-v3-turbo',
   computeType: 'auto',       // auto / float16 / int8_float16 / int8(auto:GPU = float16、CPU = int8)
   language: 'ja',            // auto / ja / zh / en / ko ...
