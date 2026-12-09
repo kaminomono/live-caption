@@ -20,7 +20,17 @@ function showState(s) {
   $('chat').value = set.chatTr ? set.chatMode : 'off';
   // 顯示目前執行中的版本;更新檔案後沒有在 chrome://extensions 重新載入時,這裡會是舊版本號
   $('ver').textContent = 'v' + chrome.runtime.getManifest().version;
-  chrome.runtime.sendMessage({ type: 'volGet', tabId: tab.id }).then(r => volShow(r && r.vol != null ? r.vol : 1)).catch(() => {});
+  chrome.runtime.sendMessage({ type: 'volGet', tabId: tab.id }).then(r => {
+    volShow(r && r.vol != null ? r.vol : 1);
+    // 音量擷取中斷過(重新整理、換頁等):已自動恢復或恢復失敗都提示一下
+    if (r && (r.restored || r.lost)) {
+      const m = $('volMsg');
+      m.style.display = '';
+      m.style.color = r.restored ? '#ffb74d' : '';
+      m.textContent = r.restored ? `音量擷取曾中斷,已自動恢復為 ${Math.round(r.vol * 100)}%`
+        : `音量擷取中斷,自動恢復 ${Math.round(r.lost * 100)}% 失敗:${r.error}`;
+    }
+  }).catch(() => {});
   // 字幕狀態先顯示,分頁開關失敗也不影響
   try { showState(await chrome.runtime.sendMessage({ type: 'getState' })); }
   catch (e) { $('status').textContent = '背景服務沒有回應:' + e.message; }
@@ -83,7 +93,7 @@ async function volSend(v) {
     const x = volPending; volPending = null;
     const r = await chrome.runtime.sendMessage({ type: 'volSet', tabId: tab.id, vol: x }).catch(e => ({ ok: false, error: e.message }));
     $('volMsg').style.display = r && r.ok ? 'none' : '';
-    if (!r || !r.ok) { $('volMsg').textContent = (r && r.error) || '音量設定失敗'; volPending = null; volShow(1); }
+    if (!r || !r.ok) { $('volMsg').style.color = ''; $('volMsg').textContent = (r && r.error) || '音量設定失敗'; volPending = null; volShow(1); }
   }
   volBusy = false;
 }

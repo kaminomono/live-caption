@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # Native Messaging 啟動器:擴充功能按「開始字幕」時由 Chrome 呼叫,負責在背景啟動字幕服務
 # 本程式回覆後即結束;字幕服務是獨立行程,閒置逾時會自行關閉
-import os, sys, json, struct, socket, subprocess, time, shutil
+import os, sys, json, struct, socket, subprocess, time, shutil, re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER = os.path.join(HERE, "live_caption_server.py")
@@ -9,6 +9,9 @@ LOG = os.path.join(HERE, "server.log")
 PREV_LOG = os.path.join(HERE, "server.prev.log")
 LLAMA_PID = os.path.join(HERE, "llama.pid")   # 記錄由擴充功能啟動的本地 AI,關閉時只關這個
 CONFIG = os.path.join(HERE, "server_config.json")
+LLAMA_LOG = os.path.join(HERE, "llama.log")   # 內建啟動的 llama-server 輸出
+LLAMA_DL = os.path.join(HERE, "llama_get.json")   # 下載 llama-server 的進度
+LLAMA_DEF_EXE = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "FWhisperGUI", "llama.cpp", "llama-server.exe")
 
 
 def read_msg():
@@ -156,7 +159,146 @@ def split_cmd(cmdline):
     return exe, rest.strip()
 
 
+def llama_models(msg):
+    # 列出模型資料夾裡的 .gguf(往下 3 層);略過視覺投影檔 mmproj 與分割檔的第 2 份以後
+    d = (msg.get("dir") or "").strip().strip('"')
+    if not d or not os.path.isdir(d):
+        return dict(ok=False, error=f"找不到模型資料夾:{d}")
+    base = d.rstrip("\\/").count(os.sep)
+    out = []
+    for root, dirs, files in os.walk(d):
+        if root.count(os.sep) - base >= 3:
+            dirs[:] = []
+        for n in files:
+            low = n.lower()
+            if not low.endswith(".gguf") or "mmproj" in low:
+                continue
+            m = re.search(r"-(\d{5})-of-\d{5}\.gguf$", low)
+            if m and m.group(1) != "00001":
+                continue
+            p = os.path.join(root, n)
+            try:
+                size = os.path.getsize(p)
+                if m:   # 分割檔:加總全部分割的大小
+                    pre = n[:m.start()]
+                    size = sum(os.path.getsize(os.path.join(root, x)) for x in files if x.startswith(pre) and x.lower().endswith(".gguf"))
+            except OSError:
+                size = 0
+            out.append(dict(file=os.path.relpath(p, d), size=size))
+    out.sort(key=lambda x: x["file"].lower())
+    return dict(ok=True, models=out)
+
+
+def llama_info():
+    # 內建的 llama-server(llama_get.py 下載的)版本與下載進度
+    v = {}
+    try:
+        with open(os.path.join(os.path.dirname(LLAMA_DEF_EXE), "live-caption-version.json"), encoding="utf-8") as f:
+            v = json.load(f)
+    except Exception:
+        pass
+    dl = None
+    try:
+        with open(LLAMA_DL, encoding="utf-8") as f:
+            dl = json.load(f)
+    except Exception:
+        pass
+    return dict(ok=True, exe=LLAMA_DEF_EXE, exists=os.path.isfile(LLAMA_DEF_EXE), tag=v.get("tag"), kind=v.get("kind"), dl=dl)
+
+
+def llama_download(msg):
+    # 在背景執行 llama_get.py(下載數百 MB,不能讓 Chrome 等),進度寫進 llama_get.json 供設定頁讀取
+    try:
+        with open(LLAMA_DL, encoding="utf-8") as f:
+            cur = json.load(f)
+        if cur.get("state") == "run" and time.time() - cur.get("at", 0) < 60:
+            return dict(ok=True, already=True)
+    except Exception:
+        pass
+    with open(LLAMA_DL, "w", encoding="utf-8") as f:
+        json.dump(dict(state="run", text="準備下載…", pct=None, at=time.time()), f, ensure_ascii=False)
+    cmd = [sys.executable, "-u", os.path.join(HERE, "llama_get.py"), "--status", LLAMA_DL] + (["--force"] if msg.get("force") else [])
+    NO_WINDOW, NEW_GROUP, BREAKAWAY = 0x08000000, 0x00000200, 0x01000000
+    kw = dict(cwd=HERE, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+              env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    try:
+        subprocess.Popen(cmd, creationflags=NO_WINDOW | NEW_GROUP | BREAKAWAY, **kw)
+    except OSError:
+        subprocess.Popen(cmd, creationflags=NO_WINDOW | NEW_GROUP, **kw)
+    return dict(ok=True, started=True)
+
+
+def llama_check(msg):
+    # 連接埠上的 llama-server 是不是擴充功能內建啟動的,以及載入哪個模型(換模型時要重開)
+    port_ = int(msg.get("port") or 8080)
+    lp = listening_pid(port_)
+    rec = {}
+    try:
+        with open(LLAMA_PID, encoding="utf-8") as f:
+            rec = json.load(f)
+    except Exception:
+        pass
+    ours = bool(lp and rec.get("pid") == lp and image_name(lp) == "llama-server.exe")
+    return dict(ok=True, ours=ours, model=rec.get("model") if ours else None)
+
+
+def log_tail(path, n=12):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return "\n".join(f.read().splitlines()[-n:])
+    except OSError:
+        return ""
+
+
+def llama_builtin(msg):
+    # 內建啟動:直接執行 llama-server.exe -m 模型,不顯示視窗,輸出寫到 server\llama.log
+    exe = (msg.get("exe") or "").strip().strip('"') or LLAMA_DEF_EXE
+    if not os.path.isfile(exe):
+        return dict(ok=False, error="找不到 llama-server.exe:" + (exe if msg.get("exe") else "請在設定頁按「下載 / 更新 llama-server」,或指定自己的 llama-server.exe"))
+    d = (msg.get("model_dir") or "").strip().strip('"')
+    model = (msg.get("model") or "").strip()
+    if not d or not model:
+        return dict(ok=False, error="尚未選擇模型(設定 → 翻譯 → 模型資料夾)")
+    mp = os.path.join(d, model)
+    if not os.path.isfile(mp):
+        return dict(ok=False, error=f"找不到模型檔:{mp}")
+    port_ = int(msg.get("port") or 8080)
+    args = [exe, "-m", mp, "--host", "127.0.0.1", "--port", str(port_), "--jinja",
+            "-c", str(int(msg.get("ctx") or 4096))]
+    ngl = str(msg.get("ngl") or "").strip()
+    if ngl:   # 空白 = 交給 llama-server 依顯示卡記憶體自動決定
+        args += ["-ngl", ngl]
+    line = subprocess.list2cmdline(args)
+    extra = (msg.get("extra") or "").strip()
+    if extra:
+        line += " " + extra
+    try:
+        if os.path.exists(LLAMA_LOG): os.replace(LLAMA_LOG, LLAMA_LOG + ".prev")
+    except OSError:
+        pass
+    NO_WINDOW, NEW_GROUP, BREAKAWAY = 0x08000000, 0x00000200, 0x01000000
+    log = open(LLAMA_LOG, "w", encoding="utf-8")
+    kw = dict(cwd=os.path.dirname(exe), close_fds=True, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    try:
+        proc = subprocess.Popen(line, creationflags=NO_WINDOW | NEW_GROUP | BREAKAWAY, **kw)
+    except OSError:
+        proc = subprocess.Popen(line, creationflags=NO_WINDOW | NEW_GROUP, **kw)
+    with open(LLAMA_PID, "w", encoding="utf-8") as f:
+        json.dump(dict(pid=proc.pid, port=port_, cmd=line, model=model, at=time.time()), f, ensure_ascii=False)
+    # 參數錯誤、模型格式不支援等會在幾秒內結束:把記錄檔最後幾行回報給使用者
+    t0 = time.time()
+    while time.time() - t0 < 4:
+        if proc.poll() is not None:
+            try: os.remove(LLAMA_PID)
+            except OSError: pass
+            return dict(ok=False, error=f"llama-server 啟動失敗(結束碼 {proc.returncode}):\n" + log_tail(LLAMA_LOG))
+        time.sleep(0.3)
+    return dict(ok=True, started=True, pid=proc.pid)
+
+
 def llama_start(msg):
+    if msg.get("mode") == "builtin":
+        return llama_builtin(msg)
     exe, args = split_cmd(msg.get("cmdline", ""))
     if not exe:
         return dict(ok=False, error="沒有設定啟動指令")
@@ -224,6 +366,19 @@ def main():
             r = llama_start(msg)
         elif cmd == "llama_stop":
             r = llama_stop(msg)
+        elif cmd == "llama_models":
+            r = llama_models(msg)
+        elif cmd == "llama_check":
+            r = llama_check(msg)
+        elif cmd == "llama_info":
+            r = llama_info()
+        elif cmd == "llama_download":
+            r = llama_download(msg)
+        elif cmd == "llama_tail":
+            r = dict(ok=True, text=log_tail(LLAMA_LOG, 8))
+        elif cmd == "open_llama_log":
+            if os.path.exists(LLAMA_LOG): os.startfile(LLAMA_LOG)
+            r = dict(ok=os.path.exists(LLAMA_LOG))
         elif cmd == "kill":
             r = kill_hung(port()) if is_up(port()) else dict(ok=True, note="服務沒有在執行")
         elif cmd == "open_log":

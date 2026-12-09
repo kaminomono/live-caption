@@ -32,6 +32,13 @@ const LC_DEFAULTS = {
   llamaModel: '',
   llamaAutoStart: false,     // 開始字幕且引擎為本機 llama 時,自動執行啟動指令(8080 已有回應就不重複啟動)
   llamaCmd: '',              // 啟動指令:bat / ps1 / exe 路徑與參數,例如 E:\llama.cpp\啟動.bat
+  llamaLaunch: '',          // builtin 內建啟動(指定模型資料夾)/ cmd 自訂啟動指令;空白 = 有填啟動指令就用 cmd,否則 builtin
+  llamaExe: '',             // 內建啟動用的 llama-server.exe;空白 = 用「下載 / 更新」安裝的版本
+  llamaModelDir: '',        // 模型資料夾(往下 3 層找 .gguf)
+  llamaModelFile: '',       // 選用的模型(相對於模型資料夾的路徑)
+  llamaNgl: '',             // GPU 層數;空白 = 自動(依顯示卡記憶體)
+  llamaCtx: 4096,           // context 長度
+  llamaExtra: '',           // 其他 llama-server 參數
   llamaWaitSec: 180,         // 等待模型載入的秒數;載入中且勾「失敗改用 Google」時先用 Google
   llamaPreset: 'generic',    // generic 通用模型 / hymt 騰訊 HY-MT / sakura Sakura-GalTransl / correct 校正+翻譯(通用模型)
   useGlossary: true,         // 把字典的翻譯術語表(.terms)帶進翻譯

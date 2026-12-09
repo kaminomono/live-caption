@@ -122,14 +122,33 @@ async function llamaHealth(set) {
   return r.status === 503 ? 'loading' : 'ok';   // 沒有 /health 的相容伺服器視為可用
 }
 
+// 啟動方式:builtin 內建啟動(指定模型資料夾)/ cmd 自訂指令;舊設定有填啟動指令的沿用 cmd
+const llamaMode = set => set.llamaLaunch || (set.llamaCmd.trim() ? 'cmd' : 'builtin');
+const llamaStartMsg = set => llamaMode(set) === 'builtin'
+  ? { cmd: 'llama_start', mode: 'builtin', exe: set.llamaExe.trim(), model_dir: set.llamaModelDir.trim(), model: set.llamaModelFile,
+      ngl: String(set.llamaNgl ?? '').trim(), ctx: Number(set.llamaCtx) || 4096, extra: set.llamaExtra.trim(), port: llamaPort(set) }
+  : { cmd: 'llama_start', cmdline: set.llamaCmd.trim(), port: llamaPort(set) };
+
 function ensureLlama(set) {
   if (llamaReady) return llamaReady;
   llamaReady = (async () => {
+    const builtin = llamaMode(set) === 'builtin';
     let h = await llamaHealth(set);
+    if (h !== 'down' && builtin && set.llamaModelFile) {
+      // 內建啟動的 llama-server 載入的不是目前選的模型:關掉重開
+      const c = await nativeCmd({ cmd: 'llama_check', port: llamaPort(set) });
+      if (c.ok && c.ours && c.model && c.model !== set.llamaModelFile) {
+        broadcast({ type: 'notice', text: '切換本地 AI 模型,重新啟動中' });
+        await nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) });
+        await new Promise(r => setTimeout(r, 1500));
+        h = await llamaHealth(set);
+      }
+    }
     // 已經在執行(不論是不是我們開的):不擋翻譯,模型若還在載入就讓請求自己等或逾時
     if (h !== 'down') return { ok: true, text: h === 'ok' ? '本地 AI 已在執行' : '本地 AI 已在執行(模型載入中)' };
-    if (!set.llamaCmd.trim()) return { ok: false, error: '尚未設定本地 AI 的啟動指令(設定 → 翻譯)' };
-    const r = await nativeCmd({ cmd: 'llama_start', cmdline: set.llamaCmd.trim(), port: llamaPort(set) });
+    if (builtin && !set.llamaModelFile) return { ok: false, error: '尚未選擇本地 AI 模型(設定 → 翻譯 → 模型資料夾)' };
+    if (!builtin && !set.llamaCmd.trim()) return { ok: false, error: '尚未設定本地 AI 的啟動指令(設定 → 翻譯)' };
+    const r = await nativeCmd(llamaStartMsg(set));
     if (!r.ok) return r;
     llamaLaunching = true;
     broadcast({ type: 'notice', text: '本地 AI 啟動中,模型載入完成前' + (set.llamaFallback ? '先用 Google 翻譯' : '翻譯會稍候') });
@@ -138,12 +157,17 @@ function ensureLlama(set) {
       await new Promise(r => setTimeout(r, 1500));
       keepAlive();
       h = await llamaHealth(set);
+      if (builtin && h === 'down' && Date.now() - t0 > 10000) {
+        // llama-server 一啟動就會開連接埠(載入中回 503);10 秒後還連不上表示已經結束(記憶體不足、模型不支援等)
+        const t = await nativeCmd({ cmd: 'llama_tail' });
+        return { ok: false, error: 'llama-server 已結束:' + ((t.ok && t.text) || '請查看 server\\llama.log') };
+      }
       if (h === 'ok') {
         broadcast({ type: 'notice', text: '本地 AI 已就緒' });
         return { ok: true, text: `本地 AI 已就緒(${Math.round((Date.now() - t0) / 1000)} 秒)` };
       }
     }
-    return { ok: false, error: `本地 AI 等待 ${Math.round(wait / 1000)} 秒仍未就緒,請查看最小化的視窗` };
+    return { ok: false, error: `本地 AI 等待 ${Math.round(wait / 1000)} 秒仍未就緒,` + (builtin ? '請查看 server\\llama.log(設定頁「開啟記錄」)' : '請查看最小化的視窗') };
   })();
   llamaReady.then(r => { if (!r.ok) broadcast({ type: 'notice', text: r.error }); })
     .finally(() => { llamaReady = null; llamaLaunching = false; });
@@ -879,26 +903,57 @@ const LAUGH_ONLY_W = /^[wｗＷ]{2,}[!！]*$/u;
 const LAUGH_ONLY_KUSA = /^(?:草+|大草原|草生える|草生えた|草不可避)[!！ｗw]*$/u;
 const LAUGH_TAIL = /\s*(?:(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー！!？?。…～〜])[wｗＷ]+|(?<=[\p{Script=Hiragana}\p{Script=Katakana}ー！!？?。…～〜])(?<![のをがはにともへやで])草+|(?<=[\p{Script=Hiragana}\p{Script=Katakana}ー！!？?])(?:笑|（笑）|\(笑\)))$/u;
 
+// 貼圖代號:頁面把貼圖換成 [LCE0] 這類代號一起送來(位置和意思才不會跑掉)
+// 句尾的貼圖不送翻譯,直接接回最後面;其他的跟句子一起翻(句首的也要,例:[た][ま]ちゃん 拿掉貼圖 ちゃん 會被亂翻),
+// 翻完檢查代號:全形 / 空白改回、重複的拿掉、掉了的補在最後
+const STK = /\[LCE\d+\]/g;
+const STK_LOOSE = /[\[［]\s*[LＬ][CＣ][EＥ]\s*([0-9０-９]+)\s*[\]］]/giu;
 async function chatTranslate(text, manual, fresh) {
+  if (!/\[LCE\d+\]/.test(text)) return chatTranslateCore(text, manual, fresh);
+  const m = /^([\s\S]*?)((?:\s*\[LCE\d+\])*)\s*$/.exec(text);
+  const body = m[1].trim(), tail = m[2].replace(/\s+/g, '');
+  if (!body.replace(STK, '').trim()) return { skip: true };
+  const r = await chatTranslateCore(body, manual, fresh);
+  if (!r.tr) return r;
+  const want = body.match(STK) || [];
+  let tr = r.tr;
+  if (want.length) {
+    const seen = new Set();
+    tr = tr.replace(STK_LOOSE, (all, d) => {
+      const t = `[LCE${Number(d.normalize('NFKC'))}]`;
+      if (!want.includes(t) || seen.has(t)) return '';
+      seen.add(t);
+      return t;
+    });
+    const lost = want.filter(t => !seen.has(t));
+    if (lost.length) tr = tr.trimEnd() + lost.join('');
+    tr = tr.replace(/ {2,}/g, ' ');
+  }
+  return { ...r, tr: tr + tail };
+}
+
+async function chatTranslateCore(text, manual, fresh) {
   const set = await lcLoad();
   const cs = chatSet(set);
   const tl = set.targetLang.toLowerCase().split('-')[0];
+  // 判斷語言、笑聲、短句時不看貼圖代號(代號裡的英文字母會被當成英文)
+  const plain = text.replace(STK, ' ').replace(/\s+/g, ' ').trim();
   if (set.targetLang === 'zh-TW') {
-    if (LAUGH_ONLY_W.test(text)) return { tr: '哈哈哈', by: '短句' };
-    if (LAUGH_ONLY_KUSA.test(text)) return { tr: '笑死', by: '短句' };
+    if (LAUGH_ONLY_W.test(plain)) return { tr: '哈哈哈', by: '短句' };
+    if (LAUGH_ONLY_KUSA.test(plain)) return { tr: '笑死', by: '短句' };
     const m = LAUGH_TAIL.exec(text);
     const body = m ? text.slice(0, m.index).trim() : '';
-    if (body && chatGuessLang(body) === 'ja') {
-      const r = await chatTranslate(body, manual, fresh);
+    if (body && chatGuessLang(body.replace(STK, ' ')) === 'ja') {
+      const r = await chatTranslateCore(body, manual, fresh);
       if (r.tr) return { ...r, tr: r.tr.replace(/[。.]$/u, '') + ' 哈哈' };
       return r;
     }
   }
-  const lang = chatGuessLang(text);
+  const lang = chatGuessLang(plain);
   if (lang === 'none') return { skip: true };
   // 直播常見短句(草、w、おつ…)直接對照
   if (cs.shortPhrases && set.targetLang === 'zh-TW') {
-    const hit = lcShortPhrase(text);
+    const hit = lcShortPhrase(plain);
     if (hit) return { tr: hit, by: '短句' };
   }
   if (lang && lang === tl) return { skip: true, note: '已是目標語言' };
@@ -921,7 +976,7 @@ async function chatTranslate(text, manual, fresh) {
   try { r = await translate(text, lang, cs); }
   catch (e) { return { err: `${ENGINE_NAME[cs.engine] || cs.engine}:${e.message}` }; }
   if (!r || !r.tr) return { skip: true };
-  if (r.tr.replace(/\s/g, '').toLowerCase() === text.replace(/\s/g, '').toLowerCase()) return { skip: true, note: '已是目標語言' };
+  if (r.tr.replace(STK_LOOSE, '').replace(/\s/g, '').toLowerCase() === plain.replace(/\s/g, '').toLowerCase()) return { skip: true, note: '已是目標語言' };
   return { tr: r.tr, by: r.by, warn: r.warn || '', fb: !!r.warn, fbFrom: r.fbFrom || '' };
 }
 
@@ -1002,10 +1057,31 @@ async function volSet(tabId, vol) {
   if (!r || !r.ok) throw new Error((r && r.error) || '音量設定失敗');
   if (vol === 1) await chrome.storage.session.remove('vol_' + tabId);
   else await chrome.storage.session.set({ ['vol_' + tabId]: vol });
+  await chrome.storage.session.remove('volLost_' + tabId);
+  volBadge(tabId, false);
   await closeOffscreenIfIdle();
   return { ok: true, vol };
 }
-chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove('vol_' + id));
+chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove(['vol_' + id, 'volLost_' + id]));
+
+// 擷取被中斷(分頁重新整理 / 換頁、Chrome 收回擷取等):先試著自動接回原本的音量;
+// 接不回來(Chrome 要求使用者操作過才能重新擷取)就記下來、在工具列圖示顯示「!」,下次打開選單時自動套用
+async function volLost(tabId, vol) {
+  await chrome.storage.session.remove('vol_' + tabId);
+  if (!(vol > 0 && vol !== 1)) return;
+  await chrome.storage.session.set({ ['volLost_' + tabId]: vol });
+  for (const wait of [800, 2500]) {
+    await new Promise(r => setTimeout(r, wait));
+    try { await chrome.tabs.get(tabId); } catch { return; }   // 分頁已關閉
+    try { await volSet(tabId, vol); return; } catch {}
+  }
+  volBadge(tabId, true);
+}
+function volBadge(tabId, on) {
+  chrome.action.setBadgeText({ tabId, text: on ? '!' : null }).catch(() => {});
+  if (on) chrome.action.setBadgeBackgroundColor({ tabId, color: '#ef6c00' }).catch(() => {});
+  chrome.action.setTitle({ tabId, title: on ? '直播即時字幕:這個分頁的音量被重設為 100%,點開選單會自動恢復' : (chrome.runtime.getManifest().action?.default_title || chrome.runtime.getManifest().name) }).catch(() => {});
+}
 
 // ---------- 新版本檢查 ----------
 // 讀 GitHub 上 main 分支的 manifest.json 比對版本號;只提示,不會自動下載或安裝
@@ -1042,7 +1118,16 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === 'updateCheck') { checkUpdate(!!m.force).then(reply); return true; }
   if (m.type === 'runUpdate') { nativeCmd({ cmd: 'run_update' }).then(reply); return true; }
   if (m.type === 'volGet') {
-    chrome.storage.session.get('vol_' + m.tabId).then(o => reply({ vol: o['vol_' + m.tabId] ?? 1 }));
+    (async () => {
+      const o = await chrome.storage.session.get(['vol_' + m.tabId, 'volLost_' + m.tabId]);
+      const lost = o['volLost_' + m.tabId];
+      if (o['vol_' + m.tabId] == null && lost) {
+        // 擷取中斷過:打開選單時自動套用原本的音量(打開選單算使用者操作,可以重新擷取)
+        try { await volSet(m.tabId, lost); return reply({ vol: lost, restored: true }); }
+        catch (e) { return reply({ vol: 1, lost, error: e.message }); }
+      }
+      reply({ vol: o['vol_' + m.tabId] ?? 1 });
+    })();
     return true;
   }
   if (m.type === 'volSet') {
@@ -1086,10 +1171,11 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
           chrome.runtime.sendMessage({ target: 'offscreen', type: 'restartDone' }).catch(() => {});
         });
     }
-    else if (m.type === 'volEnded') chrome.storage.session.remove('vol_' + m.tabId);
+    else if (m.type === 'volEnded') volLost(m.tabId, m.vol);
     else if (m.type === 'glossary') { glossary = { terms: m.terms || [], names: m.names || [] }; trCache.clear(); chrome.storage.session.set({ lcGlossary: glossary }); }
     else if (m.type === 'ended') {
-      (m.busy ? Promise.resolve() : closeOffscreen()).then(() => setState({ status: m.error ? 'error' : 'idle', text: m.text || '已停止' }));
+      // 不只看 busy:再問一次 offscreen,還有分頁在調音量就不關(關掉的話所有分頁的音量都會變回 100%)
+      (m.busy ? Promise.resolve() : closeOffscreenIfIdle()).then(() => setState({ status: m.error ? 'error' : 'idle', text: m.text || '已停止' }));
     }
     return;
   }

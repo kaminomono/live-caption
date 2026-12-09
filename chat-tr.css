@@ -79,3 +79,8 @@
 .lc-ctr.lc-tint.lc-err { border-left-color: #e57373; }
 .lc-cbtn.lc-tint { border-color: currentColor; opacity: .8; }
 .lc-tint .lc-redo:hover { color: inherit; }
+/* 譯文裡的貼圖 / 表情(複製原文的圖片) */
+.lc-ctr img.lc-stk { width: auto; vertical-align: middle; margin: 0 1px; }
+/* 譯文裡保留的連結(網址、#標籤、@提及、時間點) */
+.lc-ctr a { color: #3ea6ff; text-decoration: none; }
+.lc-ctr a:hover { text-decoration: underline; }

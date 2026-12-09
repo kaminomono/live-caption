@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "直播即時字幕",
-  "version": "1.13.0",
+  "version": "1.15.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzgC5H2kPvTePrq08pMsAc2eFBYNBEIfLb+WK9MVr6Rbs3sMy3sMF2/JayLplJm3YoYGFvPLS5h5NJD/VsknEYN1RVY4alDTFruwv5vM5rRHU+Mx953EXIx6ru1jNMEOIyWdzdJNZfHJdpVbDfC67CNxsklR5aIG+3QttTz9iTwY4TYIJU5UEKP33NAPZDtnA5xI+IyVHmSmquN1B9DhsCLXueDg/j7RggiCg+RdeDm6uyeTpyXqaoNjUdUoJD1Orgk2xiqaV2wKndJoo17D6uekahOzkL/UEQqFvZ4tOMTu7SeHOLtby9O3Bf0iPL+DokudYw+9hPGU4KUW23TiJLwIDAQAB",
   "description": "擷取分頁音訊,經本機 faster-whisper 即時轉錄,並以 Google 翻譯或本機 llama-server 翻譯成雙語字幕",
   "minimum_chrome_version": "116",

@@ -36,6 +36,8 @@ async function capture(tabId, streamId) {
     video: false
   });
   const ctx = new AudioContext();
+  // 切換耳機 / 喇叭、螢幕休眠時 AudioContext 可能被暫停:自動恢復,分頁才不會沒聲音
+  ctx.onstatechange = () => { if (ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {}); };
   const src = ctx.createMediaStreamSource(stream);
   const gain = ctx.createGain();
   // 限幅:音量超過 100% 時才壓住峰值,100% 以下 ratio 1 等於不處理
@@ -45,10 +47,12 @@ async function capture(tabId, streamId) {
   const c = { stream, ctx, src, gain, comp, vol: 1 };
   caps.set(tabId, c);
   setVol(c, 1);
+  // 擷取被 Chrome 中斷(不是自己放掉的):回報原本的音量,讓背景自動接回
   stream.getAudioTracks()[0].addEventListener('ended', () => {
+    const vol = c.vol;
     release(tabId, true);
     if (tabId === capTab) end('分頁音訊已中斷');
-    post('volEnded', { tabId });
+    post('volEnded', { tabId, vol });
   });
   return c;
 }
@@ -147,7 +151,8 @@ function retry(text) {
 
 // 結束字幕;分頁若還在調音量(不是 100%)就保留擷取,聲音不中斷
 function end(text, error = false) {
-  if (!running && capTab == null) { post('ended', { text, error }); return; }
+  // 沒在做字幕(例如 YouTube 字幕模式停止)也要回報還有沒有分頁在調音量,否則背景會關掉 offscreen、音量變回 100%
+  if (!running && capTab == null) { post('ended', { text, error, busy: caps.size > 0 }); return; }
   running = false; ready = false;
   clearTimeout(retryTimer); clearTimeout(openTimer);
   failSince = 0; restartAsked = false;

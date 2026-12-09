@@ -3,14 +3,14 @@
 //   YouTube 直播聊天室(live_chat、live_chat_replay 框架)、TwitCasting 播放頁旁的留言列表(直播與存檔)、
 //   Twitch 直播聊天室與影片回放留言
 // 留言區類(依「影片留言翻譯按鈕」設定):每則留言下方加「譯」按鈕
-//   YouTube 影片留言區、TwitCasting「全部留言」頁(/moviecomment/)
+//   YouTube 影片留言區與社群貼文、TwitCasting「全部留言」頁(/moviecomment/)
 // 原文節點完全不動(貼圖、表情、emoji 照常顯示),譯文另起一行插在原文下方
 (() => {
   if (window.__lcChatTr) return;
   window.__lcChatTr = true;
 
   // 各網站設定:kind = chat(聊天室類)/ comment(留言區類);sel = 每則訊息的元素
-  // msg(el) 取原文元素;text(msg) 取要翻譯的文字(省略時取全部文字節點);off(el) 額外不翻的條件;box(msg, box) 譯文位置;btn(msg, b) 按鈕位置
+  // msg(el) 取原文元素;parts(msg) 依順序取文字與貼圖圖片(省略時取全部節點);off(el) 額外不翻的條件;box(msg, box) 譯文位置;btn(msg, b) 按鈕位置
   // ok(el) 留言區是否真的是留言;anchor(el) 留言區按鈕插在哪個元素之後(inside 時改放進該元素裡面)
   function siteConfig() {
     const h = location.hostname, p = location.pathname;
@@ -38,8 +38,9 @@
       };
       return {
         kind: 'comment',
-        sel: '#content-text',   // 新舊版留言(ytd-comment-view-model / ytd-comment-renderer)都用這個 id
-        ok: el => !!el.closest('ytd-comment-view-model, ytd-comment-renderer'),
+        sel: '#content-text',   // 新舊版留言(ytd-comment-view-model / ytd-comment-renderer)、社群貼文都用這個 id
+        // 社群貼文(v1.15.0):單篇貼文頁、頻道「貼文」分頁、首頁 / 訂閱內容裡的貼文
+        ok: el => !!el.closest('ytd-comment-view-model, ytd-comment-renderer, ytd-backstage-post-renderer, ytd-post-renderer'),
         anchor: el => el.closest('#expander, ytd-expander') || el
       };
     }
@@ -75,8 +76,9 @@
       // 直播(含彈出式聊天室):.chat-line__message;影片回放:.vod-message
       sel: '.chat-line__message, .vod-message',
       msg: el => el.querySelector('[data-a-target="chat-line-message-body"]') || el.querySelector('.video-chat__message'),
-      // 只取文字片段:表情是按鈕裡的圖片,@提及、回放的「:」不送翻譯
-      text: msg => [...msg.querySelectorAll('.text-fragment')].map(x => x.textContent).join(' '),
+      // 只取文字片段與表情圖片(依出現順序):@提及、回放的「:」不送翻譯
+      parts: msg => [...msg.querySelectorAll('.text-fragment, img.chat-image, img.chat-line__message--emote')]
+        .flatMap(x => x.tagName === 'IMG' ? [x] : [x.textContent, ' ']),
       off: el => !!el.querySelector('[data-a-target="chat-deleted-message-placeholder"]'),
       box: (msg, box) => msg.after(box),
       // 直播的原文是行內 span,按鈕放在後面;回放的原文是區塊 div,按鈕放進去
@@ -98,17 +100,62 @@
   let set = null;
   let tabOn = false;   // 聊天室類:這個分頁有沒有開啟翻譯(每個分頁各自開關,預設關閉)
 
-  // 只取文字;圖片(貼圖、表情)略過,所以只有貼圖的訊息不會送翻譯
-  function textOf(node) {
-    let s = '';
+  // 依順序取文字節點與圖片(貼圖、表情、emoji);自己加的譯文 / 按鈕略過
+  function partsOf(node, out = []) {
     for (const n of node.childNodes) {
-      if (n.nodeType === 3) s += n.textContent;
-      else if (n.nodeType === 1 && n.tagName !== 'IMG' && !n.classList.contains('lc-ctr') && !n.classList.contains('lc-cbtn') && !n.classList.contains('lc-cwrap')) s += textOf(n);
-      else s += ' ';
+      if (n.nodeType === 3) out.push(n.textContent);
+      else if (n.nodeType !== 1) continue;
+      else if (n.tagName === 'IMG' || n.tagName === 'A') out.push(n);   // 貼圖與連結(網址、#標籤、@提及、時間點)保留原樣
+      else if (!n.classList.contains('lc-ctr') && !n.classList.contains('lc-cbtn') && !n.classList.contains('lc-cwrap')) partsOf(n, out);
+      else out.push(' ');
     }
-    return s;
+    return out;
   }
-  const clean = s => s.replace(/\s+/g, ' ').trim();
+  // 保留換行(社群貼文、長留言分段才看得清楚),其他連續空白合成一個
+  const clean = s => s.replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  // 貼圖、連結換成 [LCE0] 這類代號一起送翻譯(位置和意思才不會跑掉,例:こんばんは[た][ま]ちゃん),翻完換回原本的圖片 / 連結
+  // 連續的貼圖 / 連結(中間只有空白)合成一個代號;text 沒有文字(只有貼圖、連結)時不翻譯
+  function srcOf(parts) {
+    const stk = [];
+    let s = '', grp = null;
+    for (const p of parts) {
+      if (typeof p === 'string') { if (p.trim()) grp = null; s += p; }
+      else {
+        if (!grp) { grp = []; stk.push(grp); s += `[LCE${stk.length - 1}]`; }
+        grp.push(p);
+      }
+    }
+    const text = clean(s);
+    return { text: clean(text.replace(/\[LCE\d+\]/g, ' ')) ? text : '', stk };
+  }
+  // 譯文裡的代號換回貼圖(複製原本的圖片,大小照原文顯示的大小)與連結(整個複製,點得到)
+  function putTr(box, tr, stk) {
+    const re = /\[LCE(\d+)\]/g;
+    let last = 0, m;
+    while ((m = re.exec(tr))) {
+      box.append(tr.slice(last, m.index));
+      let prevLink = false;
+      for (const img of (stk && stk[+m[1]]) || []) {
+        if (img.tagName === 'A') {
+          if (prevLink) box.append(' ');   // 連續的 #標籤 / 網址之間保留空白
+          const a = img.cloneNode(true);
+          a.removeAttribute('id');
+          box.append(a);
+          prevLink = true;
+          continue;
+        }
+        prevLink = false;
+        const c = img.cloneNode(false);
+        c.removeAttribute('id');
+        c.className = 'lc-stk';
+        const h = img.getBoundingClientRect().height;
+        c.style.height = h > 0 ? Math.round(h) + 'px' : '1.5em';
+        box.append(c);
+      }
+      last = re.lastIndex;
+    }
+    box.append(tr.slice(last));
+  }
 
   // 背景服務被 Chrome 暫停 / 重啟時,等候中的請求會收到「message channel closed」:等 1 秒自動重試一次
   async function ask(text, manual, fresh, prio) {
@@ -133,7 +180,7 @@
 
   // 顯示譯文;顏色區分:藍 = 正常、黃 = 主要引擎失敗改用 Google、紅 = 失敗
   // 回傳 false 表示不需要顯示(只有自動模式的「不需翻譯」)
-  function show(box, r, manual, redo) {
+  function show(box, r, manual, redo, stk) {
     box.className = 'lc-ctr';
     box.textContent = '';
     box.removeAttribute('title');
@@ -148,7 +195,7 @@
       box.append('翻譯失敗' + (r && r.err ? ':' + r.err.slice(0, 60) : ''));
       box.title = (r && r.err) || '';
     } else {
-      box.append(r.tr);
+      putTr(box, r.tr, stk);
       // 只有主要引擎(本機 llama / API / DeepL)失敗、改用 Google 時才標示;直接選 Google 不會出現
       if (r.fb) {
         box.classList.add('lc-fb');
@@ -175,7 +222,7 @@
   function chatItem(el) {
     const msg = CFG.msg(el);
     if (!msg) return;
-    const text = clean(CFG.text ? CFG.text(msg) : textOf(msg));
+    const { text, stk } = srcOf(CFG.parts ? CFG.parts(msg) : partsOf(msg));
     const off = !set.chatTr || !tabOn || !text || CFG.off(el);
     if (el.__lcSrc === (off ? '' : text + '|' + set.chatMode)) return;
     el.__lcSrc = off ? '' : text + '|' + set.chatMode;
@@ -191,17 +238,27 @@
       paint(b);
       CFG.btn(msg, b);
     };
+    let seq = 0;
     const run = async (manual, fresh) => {
+      const my = ++seq;
       box.className = 'lc-ctr lc-dim';
       box.textContent = '翻譯中…';
+      // 自動模式排隊中:旁邊放「譯」,點了就插隊立刻翻這則
+      if (!manual) {
+        const now = makeBtn(() => run(true));
+        now.title = '插隊,立刻翻譯這則';
+        box.append(now);
+      }
       paint(box);
       CFG.box(msg, box);
       const r = await ask(text, manual, fresh, prio);
-      if (!el.__lcSrc.startsWith(text + '|')) return;
+      if (my !== seq || !el.__lcSrc.startsWith(text + '|')) return;   // 已經插隊重翻 / 訊息內容變了
       // 自動模式排隊太多被丟掉的舊訊息:改放「譯」按鈕,可手動補翻
       if (r && r.dropped) { box.remove(); addBtn(); return; }
-      show(box, r, manual, () => run(true, true));
+      show(box, r, manual, () => run(true, true), stk);
       paint(box);
+      // 自動模式判斷不需翻譯(已是目標語言等)的訊息也留「譯」按鈕,想看還是可以手動翻
+      if (!box.isConnected) addBtn();
     };
     if (set.chatMode === 'auto') run(false);
     else addBtn();
@@ -210,7 +267,7 @@
   // ---------- 影片留言區 ----------
   function commentItem(ct) {
     if (!CFG.ok(ct)) return;
-    const text = clean(textOf(ct));
+    const { text, stk } = srcOf(partsOf(ct));
     const anchor = CFG.anchor(ct);
     const off = !set.commentTr || !text;
     if (ct.__lcSrc === (off ? '' : text)) return;
@@ -228,7 +285,7 @@
       box.textContent = '翻譯中…';
       wrap.replaceChildren(box);
       const r = await ask(text, true, fresh);
-      if (ct.__lcSrc === text) show(box, r, true, () => run(true));
+      if (ct.__lcSrc === text) show(box, r, true, () => run(true), stk);
     };
     wrap.appendChild(makeBtn(() => run(false)));
     if (CFG.inside) anchor.append(wrap); else anchor.after(wrap);

@@ -158,11 +158,29 @@
 <div class="row"><label>llama 模型</label><select id="llamaModel"><option value="">(由伺服器決定)</option></select></div>
 <div class="hint">router 模式必須指定模型。VRAM 與 Whisper 共用,建議依「轉錄 → 模型」的 VRAM 建議搭配。</div>
 <div class="row"><label>自動啟動本地 AI</label><input type="checkbox" id="llamaAutoStart"></div>
+<div class="row"><label>啟動方式</label><select id="llamaLaunch">
+  <option value="builtin">內建啟動(指定模型資料夾)</option>
+  <option value="cmd">自訂啟動指令(bat / ps1)</option></select></div>
+<div id="llamaBuiltinBox">
+<div class="row"><label>llama-server.exe</label><input type="text" id="llamaExe" placeholder="空白 = 使用下載的版本"><button id="llamaDl">下載 / 更新</button></div>
+<div class="hint" id="llamaDlMsg"></div>
+<div class="row"><label>模型資料夾</label><input type="text" id="llamaModelDir" placeholder="例如 E:\llama.cpp\models"><button id="llamaScan">重新讀取</button></div>
+<div class="row"><label>模型</label><select id="llamaModelFile"><option value="">(請先填模型資料夾)</option></select></div>
+<div class="hint" id="llamaScanMsg"></div>
+<details style="margin:0 0 6px 160px"><summary style="cursor:pointer;color:#aaa;font-size:13px">進階參數</summary>
+<div class="row" style="margin-left:-160px"><label>GPU 層數</label><input type="text" id="llamaNgl" placeholder="空白 = 自動" style="flex:0 0 100px"><span class="hint" style="margin:0">放不下顯示卡記憶體時可調小,例如 30;0 = 只用 CPU</span></div>
+<div class="row" style="margin-left:-160px"><label>context 長度</label><input type="number" id="llamaCtx" min="512" max="131072" step="512"><span class="hint" style="margin:0">字幕翻譯 4096 已足夠,越大越佔顯示卡記憶體</span></div>
+<div class="row" style="margin-left:-160px"><label>其他參數</label><input type="text" id="llamaExtra" placeholder="例如 -fa on --cache-type-k q8_0"></div>
+</details>
+</div>
+<div id="llamaCmdBox">
 <div class="row"><label>啟動指令</label><input type="text" id="llamaCmd" placeholder="E:\llama.cpp\啟動.bat"></div>
+<div class="hint">可填 bat、ps1 或 llama-server.exe 加參數(視窗最小化);bat 必須能不按任何鍵就啟動完成。</div>
+</div>
 <div class="row"><label>等待載入(秒)</label><input type="number" id="llamaWaitSec" min="10" max="900"></div>
-<div class="row"><label></label><button id="llamaStartBtn">立即啟動</button><button id="llamaStopBtn">關閉</button><span id="llamaMsg" class="msg"></span></div>
-<div class="hint">勾選後,開始字幕且翻譯引擎是本機 llama-server 時,若上面的位址沒有回應就執行啟動指令(視窗最小化)。
-可填 bat、ps1 或 llama-server.exe 加參數;bat 必須能不按任何鍵就啟動完成。
+<div class="row"><label></label><button id="llamaStartBtn">立即啟動</button><button id="llamaStopBtn">關閉</button><button id="llamaLogBtn">開啟記錄</button><span id="llamaMsg" class="msg"></span></div>
+<div class="hint">勾選後,開始字幕(或聊天室翻譯)且引擎是本機 llama-server 時,若上面的位址沒有回應就自動啟動本地 AI。
+內建啟動:直接執行 llama-server 載入選的模型,不顯示視窗,輸出寫在 server\llama.log;換模型後下次啟動會自動重開。
 只有由擴充功能啟動的會在停止字幕「閒置自動關閉」分鐘後關閉,你自己開的不會被關;設為 0 則不自動關閉。</div>
 <div class="row"><label>提示詞預設</label><select id="llamaPreset">
   <option value="generic">通用模型(Qwen、Gemma 等)</option>
@@ -249,7 +267,7 @@
 被封鎖後聊天室暫停 60 秒,期間自動模式的訊息改放「譯」按鈕。熱鬧的聊天室建議用「點『譯』才翻」,或改用本機 llama。</div>
 <div class="row"><label>影片留言翻譯按鈕</label><input type="checkbox" id="commentTr"><span class="hint" style="margin:0">只有點了才翻,不受分頁開關限制</span></div>
 <div class="hint">「直播聊天室翻譯」適用 YouTube 直播聊天室、TwitCasting 播放頁旁的留言列表(直播、存檔)、Twitch 直播聊天室與影片回放留言;
-「影片留言翻譯按鈕」適用 YouTube 影片留言區與 TwitCasting「全部留言」頁。</div>
+「影片留言翻譯按鈕」適用 YouTube 影片留言區、社群貼文(單篇貼文、頻道「貼文」分頁、首頁 / 訂閱內容)與 TwitCasting「全部留言」頁。</div>
 <div class="hint">譯文另起一行顯示在原文下方,原文的會員貼圖、表情、emoji 不受影響。已是目標語言、只有貼圖或符號的訊息不翻;
 與字幕用同一引擎時字幕優先。引擎的位址、金鑰、模型沿用上方「翻譯」的設定;不帶字幕上下文,校正模式改為一般翻譯。
 開啟或更新擴充功能後,已開著的 YouTube 分頁要重新整理才會生效。</div>

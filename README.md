@@ -1,4 +1,4 @@
-# 直播即時字幕（live-caption）v1.13.0
+# 直播即時字幕（live-caption）v1.15.0
 
 Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取瀏覽器分頁的聲音，交給本機的 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 即時轉成文字，再用 Google 翻譯、本機 llama-server、雲端 AI API 或 DeepL 翻譯成**雙語字幕**，顯示在網頁內懸浮框或獨立懸浮視窗，並在側邊面板保留整場紀錄。YouTube、ツイキャス（TwitCasting）、Twitch 或任何有聲音的分頁都能用；另外也能翻譯直播聊天室與影片留言。
 
@@ -101,10 +101,10 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 - **簡轉繁後處理**：OpenCC s2twp 轉成繁體與台灣用語
 - **Google 用語鎖定**：送 Google 翻譯前先把直播 / 遊戲用語與你的術語表換成代號，翻完再換回指定譯法，避免照字面亂翻（例：赤スパ → 紅色 SC）
 - **誤聽建議**：字幕出現和字典詞很像的寫法時自動記錄，在設定頁一鍵加成替換規則
-- **聊天室 / 留言翻譯**：YouTube 直播聊天室與影片留言、TwitCasting 留言、Twitch 聊天室與回放留言；ｗｗｗ、草等笑聲會翻成「哈哈」
+- **聊天室 / 留言翻譯**：YouTube 直播聊天室與影片留言、TwitCasting 留言、Twitch 聊天室與回放留言；ｗｗｗ、草等笑聲會翻成「哈哈」；譯文保留會員貼圖 / 表情在句子裡的位置；YouTube 社群貼文也有「譯」按鈕
 - **分頁音量控制**：每個分頁各自調整 0～600%，開不開字幕都能用；超過 100% 自動防爆音限幅，字幕辨識不受影響
 - **側邊歷史面板**：整場紀錄，點一句可複製，可匯出 SRT / TXT
-- **自動啟動本地 AI**：需要時自動啟動 llama-server，閒置後自動關閉
+- **自動啟動本地 AI**：需要時自動啟動 llama-server，閒置後自動關閉；「內建啟動」只要指定模型資料夾，可一鍵下載官方 llama-server（CUDA / Vulkan / CPU）
 
 ## 專案結構
 
@@ -154,9 +154,9 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 | [CTranslate2](https://github.com/OpenNMT/CTranslate2) | faster-whisper 推論引擎 | MIT |
 | [OpenCC](https://github.com/BYVoid/OpenCC) | 簡轉繁 | Apache-2.0 |
 | [websockets](https://github.com/python-websockets/websockets) | 字幕服務連線 | BSD-3-Clause |
-| NVIDIA cuBLAS / cuDNN | GPU 加速（pip 套件） | NVIDIA 軟體授權 |
+| NVIDIA cuBLAS / cuDNN / CUDA Runtime | GPU 加速（pip 套件；llama-server CUDA 版附帶的 cudart） | NVIDIA 軟體授權 |
 | [speech.cpp](https://github.com/nyosegawa/speech.cpp) | Haas-JA 執行環境（選用） | MIT |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) | 本機翻譯 llama-server（選用，使用者自行安裝） | MIT |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | 本機翻譯 llama-server（選用，設定頁可下載官方發行版或自行安裝） | MIT |
 
 **模型**（首次使用時自動下載，或由使用者自行下載）：
 

@@ -22,6 +22,12 @@ choice /C YN /T 10 /D N /N /M "請選擇 [Y/N]: "
 set "HAAS="
 if not errorlevel 2 set "HAAS=--haas"
 echo.
+echo  是否下載 llama-server(本地 AI 翻譯「內建啟動」用,依顯示卡選 CUDA / Vulkan / CPU 版,約 200~700MB)?
+echo  [Y] 下載 / 更新   [N] 不下載(預設,10 秒後自動選擇;之後也可在設定頁下載)
+choice /C YN /T 10 /D N /N /M "請選擇 [Y/N]: "
+set "LLAMA="
+if not errorlevel 2 set "LLAMA=1"
+echo.
 
 echo [1/3] 檢查 Python 虛擬環境
 if exist "%PY%" (
@@ -70,6 +76,11 @@ set PYTHONIOENCODING=utf-8
 if errorlevel 1 (
   pause
   exit /b 1
+)
+if defined LLAMA (
+  echo    ── llama-server
+  "%PY%" "%~dp0llama_get.py"
+  if errorlevel 1 echo    ⚠ llama-server 下載失敗,不影響字幕服務;可稍後在設定頁重新下載
 )
 echo.
 echo [3/3] 註冊服務啟動器

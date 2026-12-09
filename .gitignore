@@ -2,6 +2,9 @@
 server/server.log
 server/server.prev.log
 server/llama.pid
+server/llama.log
+server/llama.log.prev
+server/llama_get.json
 # 誤聽建議（個人使用資料）
 server/suggest.json
 # 安裝服務啟動器時依本機路徑產生（內含本機資料夾路徑）

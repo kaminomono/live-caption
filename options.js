@@ -179,6 +179,62 @@ async function llamaBtn(type, busy) {
 }
 $('llamaStartBtn').onclick = () => llamaBtn('llamaStart', '啟動中,等待模型載入…');
 $('llamaStopBtn').onclick = () => llamaBtn('llamaStop', '關閉中…');
+$('llamaLogBtn').onclick = async () => {
+  const r = await chrome.runtime.sendMessage({ type: 'nativeCmd', msg: { cmd: 'open_llama_log' } });
+  if (!r.ok) { const m = $('llamaMsg'); m.className = 'msg bad'; m.textContent = r.error || '還沒有記錄(內建啟動過才會有 server\\llama.log)'; }
+};
+
+// ---------- 內建啟動:啟動方式、模型資料夾、下載 llama-server ----------
+function llamaLaunchShow() {
+  const b = $('llamaLaunch').value === 'builtin';
+  $('llamaBuiltinBox').style.display = b ? '' : 'none';
+  $('llamaCmdBox').style.display = b ? 'none' : '';
+}
+$('llamaLaunch').addEventListener('change', () => { llamaLaunchShow(); if ($('llamaLaunch').value === 'builtin') { llamaScan(); llamaDlInfo(); } });
+
+const fmtGB = n => n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + ' GB' : Math.round(n / (1 << 20)) + ' MB';
+async function llamaScan() {
+  const dir = $('llamaModelDir').value.trim(), sel = $('llamaModelFile'), msg = $('llamaScanMsg');
+  const cur = sel.value;
+  if (!dir) { msg.textContent = ''; return; }
+  msg.textContent = '讀取模型資料夾中…';
+  const r = await chrome.runtime.sendMessage({ type: 'nativeCmd', msg: { cmd: 'llama_models', dir } });
+  if (!r.ok) { msg.textContent = r.error; return; }
+  sel.textContent = '';
+  const o0 = document.createElement('option'); o0.value = ''; o0.textContent = r.models.length ? '(請選擇)' : '(資料夾裡沒有 .gguf)'; sel.appendChild(o0);
+  for (const m of r.models) {
+    const o = document.createElement('option'); o.value = m.file; o.textContent = `${m.file}(${fmtGB(m.size)})`; sel.appendChild(o);
+  }
+  if (cur && ![...sel.options].some(o => o.value === cur)) {
+    const o = document.createElement('option'); o.value = cur; o.textContent = cur + '(找不到檔案)'; sel.appendChild(o);
+  }
+  sel.value = cur;
+  msg.textContent = r.models.length ? `找到 ${r.models.length} 個模型。顯示卡記憶體要放得下模型大小再加約 1 GB,另外還要留給 Whisper。` : '';
+}
+$('llamaModelDir').addEventListener('change', llamaScan);
+$('llamaScan').onclick = llamaScan;
+
+let dlTimer = null;
+async function llamaDlInfo() {
+  const r = await chrome.runtime.sendMessage({ type: 'nativeCmd', msg: { cmd: 'llama_info' } });
+  const msg = $('llamaDlMsg');
+  if (!r.ok) { msg.textContent = r.error; return; }
+  const dl = r.dl, running = dl && dl.state === 'run' && Date.now() / 1000 - dl.at < 60;
+  let t = r.exists ? `已安裝 ${r.tag || ''}${r.kind ? '(' + r.kind + ')' : ''}:${r.exe}` : '尚未下載 llama-server(按「下載 / 更新」,約 200~700 MB,依顯示卡選 CUDA / Vulkan / CPU 版)';
+  if (running) t = dl.text;
+  else if (dl && dl.state === 'error' && Date.now() / 1000 - dl.at < 600) t = '✗ ' + dl.text + '\n' + t;
+  else if (dl && dl.state === 'done' && Date.now() / 1000 - dl.at < 600) t = '✓ ' + dl.text;
+  msg.textContent = t; msg.style.whiteSpace = 'pre-line';
+  $('llamaDl').disabled = !!running;
+  clearTimeout(dlTimer);
+  if (running) dlTimer = setTimeout(llamaDlInfo, 1000);
+}
+$('llamaDl').onclick = async () => {
+  $('llamaDl').disabled = true;
+  const r = await chrome.runtime.sendMessage({ type: 'nativeCmd', msg: { cmd: 'llama_download' } });
+  if (!r.ok) { $('llamaDlMsg').textContent = r.error; $('llamaDl').disabled = false; return; }
+  setTimeout(llamaDlInfo, 500);
+};
 
 // ---------- 初始化 ----------
 (async () => {
@@ -188,7 +244,11 @@ $('llamaStopBtn').onclick = () => llamaBtn('llamaStop', '關閉中…');
   $('haasRow').style.display = set.model === 'haas-ja' ? '' : 'none';
   if (set.dict) setOptions($('dict'), [], set.dict, true);
   if (set.llamaModel) setOptions($('llamaModel'), [], set.llamaModel, true);
+  if (set.llamaModelFile) setOptions($('llamaModelFile'), [], set.llamaModelFile, true);
   bind(set);
+  $('llamaLaunch').value = set.llamaLaunch || (set.llamaCmd.trim() ? 'cmd' : 'builtin');   // 舊設定有填啟動指令的沿用
+  llamaLaunchShow();
+  if ($('llamaLaunch').value === 'builtin' && set.engine === 'llama') { llamaScan(); llamaDlInfo(); }
   presetHint();
   chatGoogleHint();
   $('apiService').value = [...$('apiService').options].some(o => o.value === set.apiBase) ? set.apiBase : '';
@@ -196,3 +256,4 @@ $('llamaStopBtn').onclick = () => llamaBtn('llamaStop', '關閉中…');
   if (location.hash === '#dicts') showPage('dicts');
   probe();
 })();
+$('engine').addEventListener('change', () => { if ($('engine').value === 'llama' && $('llamaLaunch').value === 'builtin') { llamaScan(); llamaDlInfo(); } });
