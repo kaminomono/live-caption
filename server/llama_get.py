@@ -141,14 +141,27 @@ def main():
                     shutil.move(p, root)
         with open(os.path.join(root, os.path.basename(VER_FILE)), "w", encoding="utf-8") as f:
             json.dump(dict(tag=tag, kind=kind, at=time.strftime("%Y-%m-%d %H:%M")), f, ensure_ascii=False)
+        os.makedirs(APP, exist_ok=True)
+        # 先把舊版整個改名:有檔案被執行中的 llama-server 鎖住時改名會直接失敗,舊版完整保留;
+        # 不先用 rmtree 刪除,避免刪到一半失敗留下缺檔、無法使用的舊版
+        old = None
         if os.path.exists(LLAMA_DIR):
+            old = LLAMA_DIR + ".old-" + str(int(time.time()))
             try:
-                shutil.rmtree(LLAMA_DIR)
+                os.rename(LLAMA_DIR, old)
             except OSError:
                 report("error", "舊版 llama-server 正在執行,無法覆蓋:請先在設定頁按「關閉」再更新")
                 return 1
-        os.makedirs(APP, exist_ok=True)
-        shutil.move(root, LLAMA_DIR)
+        try:
+            shutil.move(root, LLAMA_DIR)
+        except Exception:
+            # 新版放不進去:清掉放到一半的檔案,把舊版改回原名
+            shutil.rmtree(LLAMA_DIR, ignore_errors=True)
+            if old:
+                os.rename(old, LLAMA_DIR)
+            raise
+        if old:
+            shutil.rmtree(old, ignore_errors=True)
     report("done", f"已安裝 llama-server {tag}({kind})到 {LLAMA_DIR}")
     return 0
 
