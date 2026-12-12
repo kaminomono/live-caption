@@ -1,4 +1,4 @@
-# 直播即時字幕（live-caption）v1.15.0
+# 直播即時字幕（live-caption）v1.17.0
 
 Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取瀏覽器分頁的聲音，交給本機的 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 即時轉成文字，再用 Google 翻譯、本機 llama-server、雲端 AI API 或 DeepL 翻譯成**雙語字幕**，顯示在網頁內懸浮框或獨立懸浮視窗，並在側邊面板保留整場紀錄。YouTube、ツイキャス（TwitCasting）、Twitch 或任何有聲音的分頁都能用；另外也能翻譯直播聊天室與影片留言。
 
@@ -56,6 +56,7 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
    - 自動建立 Python 虛擬環境（`%LOCALAPPDATA%\FWhisperGUI\venv`），安裝 faster-whisper、OpenCC、websockets，有 NVIDIA 顯示卡時安裝 CUDA 12 cuBLAS / cuDNN
    - 把服務啟動器註冊到 Chrome / Edge / Brave（HKCU，不需系統管理員）
    - 可選擇安裝 Haas-JA 日文辨識引擎（speech.cpp，模型約 660MB）
+   - 可選擇安裝 Cohere Transcribe 2 辨識引擎（CrispASR，2B 模型約 2.3GB）
 3. 開啟擴充功能頁：Chrome `chrome://extensions`／Edge `edge://extensions`／Brave `brave://extensions`
 4. 開啟右上角「開發人員模式」→「載入未封裝項目」→ 選擇本資料夾
    - `manifest.json` 內有固定的 `key`，擴充功能 ID 固定為 `efeljjlegdfikapgachmioecgbpkappp`，啟動器只允許這個 ID 呼叫
@@ -66,6 +67,8 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 ## 更新
 
 有新版本時，工具列選單上方會出現「⬆ 有新版本」提示（每 6 小時檢查一次 GitHub，可在設定頁「更新」關閉或立即檢查）。
+
+提示會列出從目前版本到最新版的更新內容與重要程度（重要／一般／可略過，來自 `changelog.json`）；不急著更新可以按「略過此版」，等更新的版本出來才會再提示。
 
 1. 按提示裡的「立即更新」，或直接雙擊資料夾裡的 **`更新.bat`**
    - 用 `git clone` 下載的資料夾：自動執行 `git pull`
@@ -94,7 +97,7 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 - **字幕顯示**：網頁內懸浮框（可拖曳、縮放、原文 / 譯文分開兩框）或獨立懸浮視窗（Document Picture-in-Picture，可拖到瀏覽器外）；字型、顏色、描邊、背景可自訂
 - **YouTube 影片字幕模式**：影片有字幕時直接翻譯字幕軌，依影片時間同步顯示，不必跑 Whisper；自動字幕會重組成完整句子
 - **自動適應辨識**：依說話音量自動放大偏小的聲音（氣音、ASMR 也抓得到），唱歌 / 背景音樂蓋過人聲時也會定時送辨識；只影響辨識，不改變你聽到的音量
-- **轉錄模型**：Whisper small～large-v3、large-v3-turbo，日文專用 kotoba-whisper-v2.0、Haas-JA
+- **轉錄模型**：Whisper small～large-v3、large-v3-turbo，日文專用 kotoba-whisper-v2.0、Haas-JA；Cohere Transcribe 2 / Nano（CrispASR，GGUF 版），附辨識比較測試工具
 - **翻譯引擎**：Google 翻譯（免設定）、本機 llama-server（HY-MT、Sakura、PLaMo 3、Qwen3 等提示詞預設）、雲端 AI API（OpenAI 相容 / Claude / Gemini）、DeepL API
 - **校正 + 翻譯**：LLM 一次完成 Whisper 錯字修正與翻譯
 - **修正字典與翻譯術語表**：替換 / 正規式 / 熱詞，固定人名與梗的譯法；內建約 50 個日文直播用語與約 100 個遊戲詞表
@@ -121,6 +124,7 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 ├─ chat-tr.js / chat-tr.css        聊天室 / 影片留言翻譯
 ├─ icons/                          圖示
 ├─ 更新.bat                        一鍵更新到 GitHub 最新版本
+├─ changelog.json                  每版更新內容與重要程度（新版本提示用）
 ├─ server/
 │  ├─ live_caption_server.py       轉錄服務（WebSocket）
 │  ├─ native_host.py / .bat        服務啟動器（由瀏覽器透過 Native Messaging 呼叫）
@@ -156,6 +160,8 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 | [websockets](https://github.com/python-websockets/websockets) | 字幕服務連線 | BSD-3-Clause |
 | NVIDIA cuBLAS / cuDNN / CUDA Runtime | GPU 加速（pip 套件；llama-server CUDA 版附帶的 cudart） | NVIDIA 軟體授權 |
 | [speech.cpp](https://github.com/nyosegawa/speech.cpp) | Haas-JA 執行環境（選用） | MIT |
+| [CrispASR](https://github.com/CrispStrobe/CrispASR) | Cohere Transcribe 2 執行環境（選用） | MIT |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 辨識比較測試下載 YouTube 片段（選用，使用者自行安裝） | Unlicense |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | 本機翻譯 llama-server（選用，設定頁可下載官方發行版或自行安裝） | MIT |
 
 **模型**（首次使用時自動下載，或由使用者自行下載）：
@@ -165,6 +171,7 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 | [Whisper](https://github.com/openai/whisper)（faster-whisper 轉換版，含 large-v3-turbo） | MIT |
 | [kotoba-whisper-v2.0](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-faster) | MIT |
 | [Haas-ja-v1.0](https://huggingface.co/third-intelligence/Haas-ja-v1.0) | Apache-2.0 |
+| [Cohere Transcribe 2 / Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)（GGUF 轉換版：[cstr/cohere-transcribe-2.0-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF)） | Apache-2.0 |
 | [Qwen3](https://huggingface.co/Qwen/Qwen3-8B) | Apache-2.0 |
 | [HY-MT1.5](https://huggingface.co/tencent/HY-MT1.5-7B)（騰訊） | [Tencent HY Community License](https://huggingface.co/tencent/HY-MT1.5-7B/blob/main/License.txt)（不適用於歐盟、英國、南韓） |
 | [PLaMo 3 Translate 0.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b) | [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en) |

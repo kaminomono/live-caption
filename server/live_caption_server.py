@@ -12,7 +12,7 @@ FW_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "
 MODEL_DIR = os.path.join(FW_DIR, "models")
 DICT_DIR = os.path.join(FW_DIR, "dicts")
 CONFIG_PATH = os.path.join(HERE, "server_config.json")
-SERVER_VERSION = "1.6.1"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
+SERVER_VERSION = "1.7.0"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
 SR = 16000
 
 DEFAULT_CONFIG = {
@@ -114,6 +114,13 @@ try:
     CC = {"zh": OpenCC("s2twp"), "yue": OpenCC("s2hk")}
 except Exception:
     CC = {}
+
+# Cohere Transcribe 2(CrispASR 外部辨識服務,v1.16.0)
+try:
+    import asr_ext
+except Exception as e:
+    asr_ext = None
+    log(f"Cohere 辨識引擎模組載入失敗: {e}")
 
 if get_speech_timestamps is None:
     log("警告:此版 faster-whisper 沒有 VAD 模組,請執行 server\\安裝服務啟動器.bat 選 [2] 強制重新安裝")
@@ -471,6 +478,8 @@ def list_models():
             out.append(os.path.basename(p))
     if haas_binary():
         out.append("haas-ja")
+    if asr_ext:
+        out += [n for n in asr_ext.available() if asr_ext.downloaded(n)]
     return sorted(out)
 
 
@@ -613,12 +622,21 @@ def load_model(name, notify, ct_override=None):
     dev, ct = pick_device(ct_override)
     if name == "haas-ja":
         ct = "q8_0"
+    cohere = asr_ext and name in asr_ext.COHERE
+    if cohere:
+        ct = "q8_0"
     if MODEL["name"] == name and MODEL["obj"] is not None and MODEL["ct"] == ct:
         return
     old = MODEL["obj"]
     MODEL["obj"] = None
-    if isinstance(old, HaasBackend):
+    if isinstance(old, HaasBackend) or (asr_ext and isinstance(old, asr_ext.CohereBackend)):
         old.close()
+    if cohere:
+        notify(f"啟動 {name} 辨識引擎...")
+        cb = asr_ext.CohereBackend(name, notify, dev, infer_threads(dev), CFG.get("low_priority", True))
+        MODEL.update(name=name, obj=cb, device="gpu" if dev == "cuda" else dev, ct=ct, kind="ext")
+        log(f"模型就緒: {name} / {cb.url}")
+        return
     if name == "haas-ja":
         notify("啟動 Haas-JA 日文辨識引擎(首次會下載模型約 660MB)...")
         hb = HaasBackend(notify, dev)
@@ -773,6 +791,13 @@ def transcribe(audio, sess, final, music=False):
         text = m.transcribe(audio, hot if sess.haas_keywords else [])
         if rules: text = apply_dict(text, rules)
         return text.strip(), "ja"
+    if MODEL["kind"] == "ext":
+        # Cohere Transcribe 2:熱詞(GGUF 版支援)、中文轉繁體、修正字典照常套用
+        text, lang = m.transcribe(audio, sess.language, hot)
+        conv = CC.get(lang) if CFG.get("trad") else None
+        if conv: text = conv.convert(text)
+        if rules: text = apply_dict(text, rules)
+        return text.strip(), lang
     lang = sess.language
     prompt = None
     if sess.context and final and sess.prev_text:
@@ -821,7 +846,7 @@ def fatal(reason):
     except Exception:
         pass
     try:
-        if isinstance(MODEL["obj"], HaasBackend):
+        if isinstance(MODEL["obj"], HaasBackend) or (asr_ext and isinstance(MODEL["obj"], asr_ext.CohereBackend)):
             MODEL["obj"].close()
     except Exception:
         pass
@@ -837,9 +862,9 @@ async def infer(sess, fn, *args, audio_sec=0.0):
         return await asyncio.wait_for(asyncio.shield(fut), limit)
     except asyncio.TimeoutError:
         pass
-    if MODEL["kind"] == "haas" and MODEL["obj"] is not None:
-        # Haas:結束 speech.exe 讓卡住的請求失敗,給它 20 秒自行恢復
-        log(f"Haas-JA 辨識超過 {limit:.0f} 秒,結束 speech.exe 後重試")
+    if MODEL["kind"] in ("haas", "ext") and MODEL["obj"] is not None:
+        # Haas / Cohere:結束外部辨識服務讓卡住的請求失敗,它會自動重啟並重試一次
+        log(f"{MODEL['name']} 辨識超過 {limit:.0f} 秒,結束外部辨識服務後重試")
         MODEL["obj"].close()
         try:
             return await asyncio.wait_for(asyncio.shield(fut), 120)

@@ -237,6 +237,7 @@
       const b = makeBtn(() => { b.remove(); run(true); });
       paint(b);
       CFG.btn(msg, b);
+      keepBottom(el);
     };
     let seq = 0;
     const run = async (manual, fresh) => {
@@ -251,6 +252,7 @@
       }
       paint(box);
       CFG.box(msg, box);
+      keepBottom(el);
       const r = await ask(text, manual, fresh, prio);
       if (my !== seq || !el.__lcSrc.startsWith(text + '|')) return;   // 已經插隊重翻 / 訊息內容變了
       // 自動模式排隊太多被丟掉的舊訊息:改放「譯」按鈕,可手動補翻
@@ -259,9 +261,44 @@
       paint(box);
       // 自動模式判斷不需翻譯(已是目標語言等)的訊息也留「譯」按鈕,想看還是可以手動翻
       if (!box.isConnected) addBtn();
+      keepBottom(el);
     };
     if (set.chatMode === 'auto') run(false);
     else addBtn();
+  }
+
+  // 聊天室原本停在最底下時,加了譯文(訊息變高)後再捲到底,最新一則的譯文才不會被擋住下半部
+  // 是否停在最底下用捲動事件記錄;使用者往上捲看舊訊息時不會被拉回去
+  // YouTube:訊息清單外層 #item-offset 的高度是 YouTube 自己算好寫死的(overflow hidden),要等下一則訊息進來才重算,
+  //   所以加了譯文後要自己把高度補上,否則最後一則的下半部會被裁掉
+  function scrollerOf(node) {
+    for (let p = node.parentElement; p && p !== document.body; p = p.parentElement) {
+      const oy = getComputedStyle(p).overflowY;
+      if ((oy === 'auto' || oy === 'scroll') && p.scrollHeight > p.clientHeight) return p;
+    }
+    return null;
+  }
+  function keepBottom(el) {
+    if (CFG.kind !== 'chat') return;
+    const sc = (el.__lcSc && el.__lcSc.isConnected) ? el.__lcSc : (el.__lcSc = scrollerOf(el));
+    if (!sc) return;
+    const off = sc.id === 'item-scroller' && sc.querySelector('#item-offset');
+    const items = off && off.querySelector('#items');
+    if (items && items.offsetHeight > off.offsetHeight) off.style.height = items.offsetHeight + 'px';
+    if (!sc.__lcTrack) {
+      sc.__lcTrack = true;
+      sc.__lcBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 150;
+      sc.addEventListener('scroll', () => {
+        if (sc.__lcSelf) { sc.__lcSelf = false; return; }   // 自己捲到底觸發的事件不算
+        sc.__lcBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 40;
+      }, { passive: true });
+    }
+    // 記錄停在最底下,或離底部很近(剛加上的譯文 / 按鈕那點高度;YouTube 平滑捲動途中的捲動事件會誤判)
+    if (!(sc.__lcBottom || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 120) || sc.__lcRaf) return;
+    sc.__lcRaf = requestAnimationFrame(() => {
+      sc.__lcRaf = 0;
+      if (sc.scrollHeight - sc.scrollTop - sc.clientHeight > 1) { sc.__lcSelf = true; sc.scrollTop = sc.scrollHeight; }
+    });
   }
 
   // ---------- 影片留言區 ----------

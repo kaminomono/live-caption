@@ -143,11 +143,45 @@ function verNewer(a, b) {
   for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
   return false;
 }
-chrome.storage.local.get(['updateInfo', 'updateCheck'], o => {
+// 列出目前版本之後的更新內容;略過的版本不提示,有更新的版本時才再提示(內容仍從目前版本列起)
+// 重要程度:有「重要」→ 橘色;全部「可略過」→ 灰色、預設收起內容
+const LV = { important: '重要', normal: '一般', minor: '可略過' };
+chrome.storage.local.get(['updateInfo', 'updateCheck', 'updateSkip'], o => {
   const cur = chrome.runtime.getManifest().version, info = o.updateInfo;
   if (o.updateCheck === false || !info || !verNewer(info.latest, cur)) return;
+  if (o.updateSkip && !verNewer(info.latest, o.updateSkip)) return;
+  const notes = (info.notes || []).filter(v => verNewer(v.version, cur));
+  const imp = notes.some(v => v.level === 'important');
+  const minorOnly = notes.length && notes.every(v => v.level === 'minor');
   $('upd').style.display = '';
-  $('updTxt').textContent = `⬆ 有新版本 v${info.latest}(目前 v${cur})`;
+  $('upd').style.background = imp ? '#bf360c' : minorOnly ? '#333' : '#0d47a1';
+  $('updTxt').textContent = `⬆ 有新版本 v${info.latest}(目前 v${cur})` + (imp ? ',含重要修正' : minorOnly ? ',小調整可略過' : '');
+  const box = $('updNotes');
+  for (const v of notes) {
+    const h = document.createElement('div');
+    h.className = 'v';
+    h.textContent = 'v' + v.version + (v.date ? ' · ' + v.date.slice(5).replace('-', '/') : '');
+    const tag = document.createElement('span');
+    tag.className = 'lv-' + v.level;
+    tag.textContent = LV[v.level] || v.level;
+    h.append(tag);
+    const ul = document.createElement('ul');
+    for (const t of v.items) { const li = document.createElement('li'); li.textContent = t; ul.append(li); }
+    box.append(h, ul);
+  }
+  if (!notes.length) box.style.display = 'none';
+  if (minorOnly) {
+    box.style.display = 'none';
+    const more = document.createElement('button');
+    more.className = 'updLink'; more.textContent = '顯示內容';
+    more.onclick = () => { box.style.display = ''; more.remove(); };
+    $('updSkip').before(more);
+  }
+});
+$('updSkip').onclick = () => chrome.storage.local.get('updateInfo', o => {
+  if (!o.updateInfo) return;
+  chrome.storage.local.set({ updateSkip: o.updateInfo.latest });
+  $('upd').style.display = 'none';
 });
 $('updRun').onclick = async () => {
   $('updMsg').textContent = '開啟更新視窗中…';

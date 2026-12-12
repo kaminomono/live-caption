@@ -1,4 +1,4 @@
-直播即時字幕 v1.15.0  使用說明
+直播即時字幕 v1.17.0  使用說明
 ================================================
 
 一、這是什麼
@@ -26,6 +26,9 @@
          - 下載 speech.cpp Windows Vulkan 版(核對 SHA256)到 %LOCALAPPDATA%\FWhisperGUI\speech.cpp
          - 預先下載 Haas-JA 模型(約 660MB);需要顯示卡驅動提供的 vulkan-1.dll
          - 之後想更新 speech.cpp,重跑本檔並選 Y 即可
+     ‧ 接著詢問是否安裝 Cohere Transcribe 2 辨識引擎(Y / N,預設 N):
+         - 下載 CrispASR Windows 版(NVIDIA 顯示卡用 CUDA 版,其他用 Vulkan 版)到 %LOCALAPPDATA%\FWhisperGUI\crispasr
+         - 預先下載 cohere2-gguf 模型(2.3GB);cohere2-nano-gguf(504MB)在設定頁第一次選用時下載
      ‧ 已安裝的項目會自動略過,隨時重跑都安全;移動擴充功能資料夾後也要重跑一次
   2. Chrome 開 chrome://extensions →「開發人員模式」→「載入未封裝項目」→ 選本資料夾
      ‧ manifest.json 內有固定的 key,擴充功能 ID 固定為 efeljjlegdfikapgachmioecgbpkappp,
@@ -40,6 +43,11 @@
 三之一、更新(v1.13.0)
   ‧ 有新版本時,工具列選單上方出現「⬆ 有新版本」;每 6 小時檢查一次 GitHub 上的版本號
     (設定 →「更新」可關閉或按「立即檢查」;只提示,不會自動下載)
+  ‧ 更新內容(v1.17.0):提示下方列出從目前版本到最新版每一版的更新重點與重要程度
+      重要(修正會出錯、影響使用的問題,提示變成橘色)/ 一般 / 可略過(小調整,提示變成灰色、內容預設收起)
+    ‧ 不急著更新:按「略過此版」就不再提示這個版本;之後出了更新的版本才再提示,內容仍從目前版本列起
+    ‧ 設定 →「更新」可以看到同樣的內容,以及「取消略過」
+    ‧ 內容來自資料夾裡的 changelog.json(GitHub 上的最新版)
   ‧ 按「立即更新」或雙擊資料夾裡的「更新.bat」:
       - 用 git clone 下載的資料夾 → 執行 git pull
       - 下載 ZIP 解壓縮的資料夾 → 下載最新 ZIP 覆蓋程式檔,保留 server_config.json、
@@ -137,6 +145,21 @@
                           需在安裝檔選擇安裝 Haas-JA;可把字典熱詞當自訂詞彙(人名、梗)
     kotoba-whisper-v2.0   日文特化的 Whisper(錯字率約 6.8%),首次使用自動下載,免另外安裝
     (同一測試 Whisper base 錯字率約 26.5%)
+
+  Cohere Transcribe 2(v1.16.0;14 種語言,含日文、中文、韓文、英文;需在安裝檔選 Y 安裝)
+    cohere2-gguf          準確度高(實測人名、名詞比 Haas-JA 準,口頭禪完整);沒人聲時幾乎不會亂出字;
+                          每段約 0.1~0.5 秒,顯示卡記憶體約 2GB;支援修正字典的熱詞
+    cohere2-nano-gguf     較輕較快,但會漏掉口頭禪、偶爾句尾不見或多出內容
+    ‧ 官方數據:日文錯字率 2.28%(Whisper large-v3 4.61%,FLEURS 朗讀測試集)
+    ‧ 2B 版跟 7B 翻譯模型一起放進 12GB 顯示卡沒問題;同時開 Whisper 系模型時才需要注意
+  比較各模型:server\辨識比較測試.bat(先停止字幕)
+    ‧ 把影音檔拖到 bat 上,或輸入檔案路徑 / YouTube 網址(用 yt-dlp 下載第 10~20 分鐘)
+    ‧ 每個檔案取 20 段有人聲、5 段語音偵測判斷沒人聲的片段,交給每個已安裝的模型辨識
+    ‧ 報告存在 server\bench\,可以邊聽邊比對;另列載入時間、辨識速度、顯示卡記憶體、沒人聲卻輸出文字的次數
+      (「沒人聲」也可能是歌聲或悄悄話,紅底的請播放確認)
+    ‧ 判斷重點:有沒有聽錯字(人名、專有名詞最重要)> 有沒有漏講 > 有沒有多出不存在的內容 > 速度;
+      標點、平假名 / 漢字寫法不同不算錯
+    ‧ 指定模型或語言:辨識比較測試.bat 檔案 --models cohere2-gguf,haas-ja --lang ja
 
   轉錄模型依 VRAM 建議(設定頁 → 轉錄 → 模型 / 運算精度;Whisper 單獨使用量)
     沒有 GPU    small(快)/ large-v3-turbo(準,每句多 1~3 秒),int8
@@ -264,6 +287,7 @@
     ‧ 翻譯方式:全部自動翻譯 / 每則旁邊加「譯」按鈕點了才翻
       ‧ 全部自動翻譯時(v1.14.2):排隊中的訊息旁邊有「譯」,點了插隊立刻翻;
         判斷不需翻譯(已是目標語言等)的訊息也留「譯」按鈕;翻好的訊息用 ↻ 重新翻譯
+    ‧ YouTube 聊天室:加了譯文後,如果原本停在最底下會自動捲到底,最新一則的譯文不會被裁掉(v1.17.0)
     ‧ 影片留言區:每則留言下方加「譯」按鈕(設定 →「影片留言翻譯按鈕」)
     ‧ YouTube 社群貼文(v1.15.0):單篇貼文頁、頻道「貼文」分頁、首頁 / 訂閱內容裡的貼文,
       內文下方加「譯」按鈕,點了才翻(跟影片留言同一個開關)
@@ -344,9 +368,13 @@
   server\安裝服務啟動器.bat       安裝 / 修復環境 + 註冊啟動器
   server\setup_env.py             環境檢查與套件安裝
   server\llama_get.py             下載 / 更新 llama-server(內建啟動用)
+  server\asr_ext.py               Cohere Transcribe 2 辨識引擎(CrispASR)
+  server\setup_cohere.py          安裝 Cohere Transcribe 2(由安裝服務啟動器.bat 呼叫)
+  server\asr_bench.py / 辨識比較測試.bat             辨識模型比較測試
   server\install_host.py / 移除服務啟動器.bat  註冊 / 移除啟動器
   server\啟動字幕服務.bat          手動啟動服務
   更新.bat / server\update.ps1    一鍵更新到 GitHub 最新版本
+  changelog.json                  每版更新內容與重要程度(新版本提示用)
 
 十二、致謝
   Kotoba-Whisper / Haas-JA 的採用、暫定文字的 LocalAgreement、短句對照、內建直播用語、

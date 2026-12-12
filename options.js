@@ -1,7 +1,10 @@
 const $ = id => document.getElementById(id);
-const MODELS = ['tiny', 'base', 'small', 'medium', 'large-v2', 'large-v3-turbo', 'large-v3', 'kotoba-whisper-v2.0', 'haas-ja'];
+const MODELS = ['tiny', 'base', 'small', 'medium', 'large-v2', 'large-v3-turbo', 'large-v3', 'kotoba-whisper-v2.0', 'haas-ja',
+  'cohere2-gguf', 'cohere2-nano-gguf'];
 // 模型清單的說明文字
-const MODEL_NOTE = { 'kotoba-whisper-v2.0': '日文特化 Whisper,只限日文', 'haas-ja': 'Haas-JA 日文最快最準,只限日文,需另外安裝' };
+const MODEL_NOTE = { 'kotoba-whisper-v2.0': '日文特化 Whisper,只限日文', 'haas-ja': 'Haas-JA 日文最快最準,只限日文,需另外安裝',
+  // Cohere Transcribe 2:安裝服務啟動器.bat 選擇安裝
+  'cohere2-gguf': 'Cohere Transcribe 2,14 種語言,準確度高,需另外安裝', 'cohere2-nano-gguf': 'Cohere Transcribe 2 Nano,較輕較快,需另外安裝' };
 let saveTimer = null;
 
 // ---------- 分頁 ----------
@@ -94,7 +97,33 @@ $('updNow').onclick = async () => {
   const r = await chrome.runtime.sendMessage({ type: 'updateCheck', force: true });
   if (!r.ok) { e.className = 'msg bad'; e.textContent = r.error; return; }
   e.textContent = r.newer ? `有新版本 v${r.latest}(目前 v${r.current})` : `已是最新版本(v${r.current})`;
+  updShow();
 };
+// 更新內容(目前版本之後)與略過狀態
+const LV = { important: '重要', normal: '一般', minor: '可略過' };
+function updShow() {
+  chrome.storage.local.get(['updateInfo', 'updateSkip'], o => {
+    const cur = chrome.runtime.getManifest().version, info = o.updateInfo || {};
+    const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number);
+      for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; } return false; };
+    const box = $('updNotesOpt');
+    box.textContent = '';
+    for (const v of (info.notes || []).filter(v => newer(v.version, cur))) {
+      const h = document.createElement('div');
+      h.style.cssText = 'margin-top:6px;color:#ddd;font-weight:bold';
+      h.textContent = `v${v.version}${v.date ? '(' + v.date + ')' : ''} · ${LV[v.level] || v.level}`;
+      const ul = document.createElement('ul');
+      ul.style.cssText = 'margin:2px 0;padding-left:18px';
+      for (const t of v.items) { const li = document.createElement('li'); li.textContent = t; ul.append(li); }
+      box.append(h, ul);
+    }
+    const sk = o.updateSkip && info.latest && !newer(info.latest, o.updateSkip) && newer(info.latest, cur);
+    $('updSkipRow').style.display = sk ? '' : 'none';
+    $('updSkipVer').textContent = o.updateSkip || '';
+  });
+}
+$('updUnskip').onclick = () => chrome.storage.local.remove('updateSkip', updShow);
+updShow();
 $('updRunOpt').onclick = async () => {
   const e = $('updState'); e.className = 'msg'; e.textContent = '開啟更新視窗中…';
   const r = await chrome.runtime.sendMessage({ type: 'runUpdate' });

@@ -19,16 +19,27 @@
   #volTicks span:hover { color: #ddd; }
   #volTxt { flex: 0 0 52px; width: 52px; box-sizing: border-box; margin: 0; padding: 2px 3px; text-align: right; font-size: 12px; background: #2b2b2b; color: #eee; border: 1px solid #555; border-radius: 3px; }
   #volTxt::-webkit-inner-spin-button { display: none; }
+  /* 新版本提示:更新內容清單 */
+  #updNotes { max-height: 150px; overflow-y: auto; margin: 2px 0 6px; font-size: 12px; line-height: 1.45; }
+  #updNotes .v { margin-top: 4px; font-weight: bold; }
+  #updNotes .v span { font-weight: normal; font-size: 11px; padding: 0 4px; border-radius: 3px; margin-left: 4px; }
+  #updNotes ul { margin: 1px 0 0; padding-left: 16px; }
+  .lv-important { background: #ff7043; color: #fff; } .lv-normal { background: #42a5f5; color: #fff; } .lv-minor { background: #616161; color: #ddd; }
+  .updLink { background: none; border: 0; padding: 0; margin: 0; width: auto; color: #bbdefb; font-size: 11px; text-decoration: underline; cursor: pointer; }
 </style></head>
 <body>
   <h1>🎙 直播即時字幕 <span id="ver" style="font-size:11px;color:#888;font-weight:normal"></span></h1>
   <!-- 有新版本時顯示 -->
   <div id="upd" style="display:none;padding:6px 8px;border-radius:4px;background:#0d47a1;margin-bottom:10px">
-    <div id="updTxt" style="margin-bottom:4px"></div>
-    <div style="display:flex;gap:4px">
+    <div id="updTxt" style="margin-bottom:2px"></div>
+    <div id="updNotes"></div>
+    <div id="updBtns" style="display:flex;gap:4px">
       <button id="updRun" style="margin:0;padding:4px;background:#1976d2" title="在新視窗執行資料夾裡的 更新.bat">立即更新</button>
       <button id="updReload" style="margin:0;padding:4px" title="更新完成後按這裡載入新版本(會停止目前的字幕)">重新載入擴充功能</button>
-      <button id="updLog" style="margin:0;padding:4px;flex:0 0 52px" title="在 GitHub 查看更新內容">內容</button>
+    </div>
+    <div style="display:flex;gap:10px;margin-top:4px">
+      <button id="updSkip" class="updLink" title="不再提示這個版本,有更新的版本時才再提示">略過此版</button>
+      <button id="updLog" class="updLink" title="在 GitHub 查看完整修改紀錄">GitHub 紀錄</button>
     </div>
     <div id="updMsg" style="font-size:11px;color:#bbdefb;margin-top:4px"></div>
   </div>

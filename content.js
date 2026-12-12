@@ -47,7 +47,8 @@
       if (!active) { lines = []; clearPartial(); closePip(); }
       render();
     } else if (m.type === 'entry') {
-      active = true;
+      // 停止字幕後才送到的最後一句(服務收尾、翻譯較慢)不再顯示,避免沒開字幕時跳出懸浮框
+      if (!active) return;
       lines.push({ id: m.entry.id, text: m.entry.text, tr: m.entry.tr, at: Date.now() });
       if (lines.length > 10) lines.shift();
       // 正式字幕還沒翻好前,先沿用預覽翻譯,畫面不會突然少一行

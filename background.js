@@ -62,7 +62,7 @@ async function offscreenHas(tabId) {
 
 // ---------- 字幕服務(Native Messaging 啟動器) ----------
 const NATIVE_HOST = 'com.livecaption.server';
-const SERVER_VERSION = '1.6.1';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
+const SERVER_VERSION = '1.7.0';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
 
 function nativeCmd(msg) {
   return new Promise(res => {
@@ -207,8 +207,12 @@ function wsCommand(url, msg, timeout = 3000) {
 }
 
 // ---------- 開始 / 停止 ----------
+// 每次開始 / 停止都換一個編號:開始到一半(等字幕服務啟動、讀取 YouTube 字幕)就按了停止時,
+// 後續步驟不再繼續,也不會把狀態改回「執行中」(否則停止後會跳出空白的字幕懸浮框)
+let runSeq = 0;
 async function start(tabId) {
   if (state.status !== 'idle' && state.status !== 'error') await stop();
+  const my = ++runSeq;
   const tab = await chrome.tabs.get(tabId);
   if (!/^https?:/.test(tab.url || '')) throw new Error('此分頁無法擷取(僅支援一般網頁)');
   const set = await lcLoad();
@@ -219,13 +223,15 @@ async function start(tabId) {
   chrome.alarms.clear('llamaIdle');
   if (llamaWanted(set)) ensureLlama(set);     // 不等待:字幕先開始,載入完成前依設定改用 Google 或稍候
   // YouTube 影片(非直播)有字幕:只翻譯字幕,不擷取音訊、不跑 Whisper
-  if (set.ccMode && isYouTubeWatch(tab.url) && await tryCC(tab, set)) return;
+  if (set.ccMode && isYouTubeWatch(tab.url) && await tryCC(tab, set, my)) return;
+  if (my !== runSeq) return;
   await setState({ mode: 'audio' });
   if (set.autoStart) {
     await setState({ text: '啟動字幕服務中…(首次約需 5~10 秒)' });
     const r = await ensureServer(set);
     if (!r.ok) broadcast({ type: 'notice', text: r.error });
   }
+  if (my !== runSeq) return;   // 等服務啟動時已經按了停止
   // streamId 數秒內未使用就會失效,所以在服務啟動之後才取得
   // 分頁已經因為調音量被擷取時,直接共用那份擷取(同一個分頁不能擷取兩次)
   const shared = await offscreenHas(tabId);
@@ -249,7 +255,7 @@ function pickTrack(tracks, set) {
   return manual[0] || asr[0] || null;
 }
 
-async function tryCC(tab, set) {
+async function tryCC(tab, set, my) {
   const tabId = tab.id;
   await chrome.scripting.executeScript({ target: { tabId }, files: ['yt-hook.js'], world: 'MAIN' }).catch(() => {});
   await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js', 'yt-cc.js'] }).catch(() => {});
@@ -266,6 +272,7 @@ async function tryCC(tab, set) {
     broadcast({ type: 'notice', text: `字幕讀取失敗,改用音訊辨識:${r && r.error || ''}` });
     return false;
   }
+  if (my !== runSeq) { chrome.tabs.sendMessage(tabId, { type: 'ccStop' }).catch(() => {}); return true; }   // 讀取字幕時已經按了停止
   ccLang = (track.lang || '').toLowerCase().split('-')[0];
   await chrome.storage.session.set({ ['hist_' + tabId]: [] });
   await setState({ status: 'running', mode: 'cc', title: info.title || tab.title || '', startedAt: Date.now(),
@@ -300,6 +307,7 @@ async function ccTranslate(m, tabId) {
 }
 
 async function stop(reason) {
+  runSeq++;
   if (state.mode === 'cc' && state.tabId != null) chrome.tabs.sendMessage(state.tabId, { type: 'ccStop' }).catch(() => {});
   chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop' }).catch(() => {});
   await new Promise(r => setTimeout(r, 150));
@@ -854,7 +862,10 @@ async function onFinal(m) {
   const set = await lcLoad();
   const entry = { id: m.id, t: Date.now(), start: m.start, end: m.end, text: m.text, lang: m.lang, tr: null };
   await histUpdate(tabId, h => h.push(entry));
-  broadcast({ type: 'entry', entry });
+  // 停止字幕後才送到的最後一句:只記進紀錄(側邊面板),不送到網頁,避免懸浮框在沒開字幕時又跳出來
+  const live = state.status === 'running' || state.status === 'connecting';
+  const send = live ? broadcast : (msg => chrome.runtime.sendMessage(msg).catch(() => {}));
+  send({ type: 'entry', entry });
   let res = null, err = '';
   try { res = await translate(m.text, m.lang, set); } catch (e) { err = e.message; }
   const tr = res ? res.tr : '';
@@ -862,7 +873,7 @@ async function onFinal(m) {
   if (res && res.warn) err = res.warn;
   if (tr || fix) { ctxLines.push({ src: fix || m.text, tr }); if (ctxLines.length > 20) ctxLines.shift(); }
   await histUpdate(tabId, h => { const x = h.find(e => e.id === m.id); if (x) { x.tr = tr; x.fix = fix; x.err = err; } });
-  broadcast({ type: 'entry-update', id: m.id, tr, fix, err });
+  send({ type: 'entry-update', id: m.id, tr, fix, err });
 }
 
 // 背景服務(service worker)閒置約 30 秒會被 Chrome 暫停,等候中的聊天室請求會被切斷;
@@ -1085,7 +1096,9 @@ function volBadge(tabId, on) {
 
 // ---------- 新版本檢查 ----------
 // 讀 GitHub 上 main 分支的 manifest.json 比對版本號;只提示,不會自動下載或安裝
+// changelog.json:每版的更新內容與重要程度(v1.17.0),選單與設定頁列出「目前版本之後」的內容
 const UPDATE_MANIFEST = 'https://raw.githubusercontent.com/kaminomono/live-caption/main/manifest.json';
+const UPDATE_CHANGELOG = 'https://raw.githubusercontent.com/kaminomono/live-caption/main/changelog.json';
 function verCmp(a, b) {
   const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
   for (let i = 0; i < Math.max(x.length, y.length); i++) {
@@ -1103,7 +1116,17 @@ async function checkUpdate(force = false) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const latest = String((await r.json()).version || '');
     if (!/^\d+(\.\d+)*$/.test(latest)) throw new Error('版本號格式不正確');
-    const info = { latest, checkedAt: Date.now() };
+    // 更新內容讀不到也不影響版本提示;只保留比目前版本新、且不超過最新版的
+    let notes = [];
+    try {
+      const c = await fetch(UPDATE_CHANGELOG, { cache: 'no-store' });
+      if (c.ok) notes = ((await c.json()).versions || [])
+        .filter(v => v && /^\d+(\.\d+)*$/.test(v.version) && verCmp(v.version, current) > 0 && verCmp(v.version, latest) <= 0)
+        .map(v => ({ version: v.version, date: v.date || '', level: ['important', 'normal', 'minor'].includes(v.level) ? v.level : 'normal',
+                     items: (Array.isArray(v.items) ? v.items : []).map(String).slice(0, 20) }))
+        .sort((a, b) => verCmp(b.version, a.version));
+    } catch {}
+    const info = { latest, checkedAt: Date.now(), notes };
     await chrome.storage.local.set({ updateInfo: info });
     return { ok: true, current, ...info, newer: verCmp(latest, current) > 0 };
   } catch (e) {
@@ -1158,7 +1181,11 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   }
   if (m.target === 'offscreen') return;           // 給 offscreen 的訊息
   if (m.from === 'offscreen') {
-    if (m.type === 'status') setState({ status: m.ready ? 'running' : 'connecting', text: m.text });
+    if (m.type === 'status') {
+      // 已經停止(或出錯)後才送到的狀態:不要把狀態改回執行中;offscreen 若還在跑就叫它停
+      if (state.status === 'idle' || state.status === 'error') chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop' }).catch(() => {});
+      else setState({ status: m.ready ? 'running' : 'connecting', text: m.text });
+    }
     else if (m.type === 'error') { setState({ text: m.msg }); broadcast({ type: 'notice', text: m.msg }); }
     else if (m.type === 'partial') { broadcast({ type: 'partial', id: m.id, text: m.text, stable: m.stable }); schedulePreview(m); }
     else if (m.type === 'final') onFinal(m);
@@ -1219,7 +1246,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       if (state.mode !== 'cc' || state.status !== 'running' || !sender.tab || sender.tab.id !== state.tabId) return;
       const set = await lcLoad();
       const tab = await chrome.tabs.get(sender.tab.id);
-      if (!(isYouTubeWatch(tab.url) && await tryCC(tab, set)))
+      if (!(isYouTubeWatch(tab.url) && await tryCC(tab, set, runSeq)))
         await stop('這部影片沒有可用字幕(或是直播),請按「開始字幕」改用音訊辨識');
     })();
     return;

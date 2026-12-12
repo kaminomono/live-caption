@@ -86,13 +86,17 @@
   <button id="updRunOpt" class="gray">執行更新</button>
   <span id="updState" class="msg"></span>
 </div>
+<div id="updSkipRow" class="hint" style="display:none">已略過 v<span id="updSkipVer"></span>,有更新的版本時才會再提示 <button id="updUnskip" class="gray" style="padding:2px 8px">取消略過</button></div>
+<div id="updNotesOpt" class="hint" style="white-space:normal"></div>
 <div class="hint">更新方式:執行擴充功能資料夾裡的「更新.bat」(或按上方「執行更新」),完成後到 chrome://extensions 按 ↻ 重新載入。設定、修正字典與服務啟動器都會保留。</div>
 
 <h2>轉錄</h2>
 <div class="row"><label>模型</label><select id="model"></select></div>
 <div class="row" id="haasRow"><label>Haas 自訂詞彙</label><input type="checkbox" id="haasKeywords"><span class="hint" style="margin:0">把修正字典的熱詞交給 Haas-JA 優先辨識(人名、梗)</span></div>
 <div class="hint">日文直播推薦:<b>haas-ja</b>(最快最準,需在安裝檔選擇安裝 Haas-JA)或 <b>kotoba-whisper-v2.0</b>(日文特化,免另外安裝);
-  兩者都只限日文,語言不是日文時自動改用 large-v3-turbo。</div>
+  兩者都只限日文,語言不是日文時自動改用 large-v3-turbo。<br>
+  <b>cohere2-gguf</b>(Cohere Transcribe 2,14 種語言,人名、名詞較準,沒人聲時不容易亂出字;需在安裝檔選擇安裝)
+  或較輕的 <b>cohere2-nano-gguf</b>(第一次選用時下載)。可用 server\辨識比較測試.bat 跟目前的模型比較。</div>
 <div class="row"><label>運算精度</label><select id="computeType">
   <option value="auto">自動(GPU float16 / CPU int8)</option>
   <option value="float16">float16(GPU,最準)</option>
