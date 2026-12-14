@@ -91,8 +91,9 @@ def kill_hung(p):
         if not is_up(p):
             break
         time.sleep(0.2)
-    # 前一個 Haas-JA 若已脫離父行程,也一併結束
-    subprocess.run(["taskkill", "/F", "/IM", "speech.exe"], capture_output=True, creationflags=0x08000000)
+    # 前一個 Haas-JA / Cohere(CrispASR)若已脫離父行程,也一併結束
+    for exe in ("speech.exe", "crispasr.exe"):
+        subprocess.run(["taskkill", "/F", "/IM", exe], capture_output=True, creationflags=0x08000000)
     return dict(ok=True, pid=pid)
 
 
@@ -100,15 +101,17 @@ def start(msg):
     p = port()
     killed = None
     if is_up(p):
-        if is_responsive(p):
+        # restart:擴充功能發現執行中的是舊版、而且要它關閉也沒關掉(v1.18.1)→ 不管有沒有回應都強制結束
+        if is_responsive(p) and not msg.get("restart"):
             return dict(ok=True, running=True, already=True, port=p)
-        # 服務卡住:結束舊行程後重新啟動
+        # 服務卡住 / 舊版關不掉:結束舊行程後重新啟動
         r = kill_hung(p)
         if not r["ok"]:
             return r
         killed = r["pid"]
+        why = "是舊版而且無法正常關閉" if msg.get("restart") else "沒有回應"
         with open(LOG, "a", encoding="utf-8") as f:
-            f.write(time.strftime("[%H:%M:%S]") + f" 舊的字幕服務(PID {killed})沒有回應,已強制結束並重新啟動\n")
+            f.write(time.strftime("[%H:%M:%S]") + f" 舊的字幕服務(PID {killed}){why},已強制結束並重新啟動\n")
     idle = float(msg.get("idle_min", 5))
     show = bool(msg.get("show_console"))
     cmd = [sys.executable, "-u", SERVER, "--idle-exit", str(idle)]
@@ -234,7 +237,7 @@ def llama_check(msg):
     lp = listening_pid(port_)
     rec = {}
     try:
-        with open(LLAMA_PID, encoding="utf-8") as f:
+        with open(llama_paths(msg)[0], encoding="utf-8") as f:
             rec = json.load(f)
     except Exception:
         pass
@@ -250,6 +253,13 @@ def log_tail(path, n=12):
         return ""
 
 
+def llama_paths(msg):
+    # slot 2 = 內建啟動的「斷句 / 校正用的模型」(另一個 llama-server,連接埠 +1),記錄與輸出分開存
+    if str(msg.get("slot") or "1") == "2":
+        return os.path.join(HERE, "llama2.pid"), os.path.join(HERE, "llama2.log")
+    return LLAMA_PID, LLAMA_LOG
+
+
 def llama_builtin(msg):
     # 內建啟動:直接執行 llama-server.exe -m 模型,不顯示視窗,輸出寫到 server\llama.log
     exe = (msg.get("exe") or "").strip().strip('"') or LLAMA_DEF_EXE
@@ -263,6 +273,7 @@ def llama_builtin(msg):
     if not os.path.isfile(mp):
         return dict(ok=False, error=f"找不到模型檔:{mp}")
     port_ = int(msg.get("port") or 8080)
+    pid_f, log_f = llama_paths(msg)
     args = [exe, "-m", mp, "--host", "127.0.0.1", "--port", str(port_), "--jinja",
             "-c", str(int(msg.get("ctx") or 4096))]
     ngl = str(msg.get("ngl") or "").strip()
@@ -273,25 +284,25 @@ def llama_builtin(msg):
     if extra:
         line += " " + extra
     try:
-        if os.path.exists(LLAMA_LOG): os.replace(LLAMA_LOG, LLAMA_LOG + ".prev")
+        if os.path.exists(log_f): os.replace(log_f, log_f + ".prev")
     except OSError:
         pass
     NO_WINDOW, NEW_GROUP, BREAKAWAY = 0x08000000, 0x00000200, 0x01000000
-    log = open(LLAMA_LOG, "w", encoding="utf-8")
+    log = open(log_f, "w", encoding="utf-8")
     kw = dict(cwd=os.path.dirname(exe), close_fds=True, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
     try:
         proc = subprocess.Popen(line, creationflags=NO_WINDOW | NEW_GROUP | BREAKAWAY, **kw)
     except OSError:
         proc = subprocess.Popen(line, creationflags=NO_WINDOW | NEW_GROUP, **kw)
-    with open(LLAMA_PID, "w", encoding="utf-8") as f:
+    with open(pid_f, "w", encoding="utf-8") as f:
         json.dump(dict(pid=proc.pid, port=port_, cmd=line, model=model, at=time.time()), f, ensure_ascii=False)
     # 參數錯誤、模型格式不支援等會在幾秒內結束:把記錄檔最後幾行回報給使用者
     t0 = time.time()
     while time.time() - t0 < 4:
         if proc.poll() is not None:
-            try: os.remove(LLAMA_PID)
+            try: os.remove(pid_f)
             except OSError: pass
-            return dict(ok=False, error=f"llama-server 啟動失敗(結束碼 {proc.returncode}):\n" + log_tail(LLAMA_LOG))
+            return dict(ok=False, error=f"llama-server 啟動失敗(結束碼 {proc.returncode}):\n" + log_tail(log_f))
         time.sleep(0.3)
     return dict(ok=True, started=True, pid=proc.pid)
 
@@ -329,10 +340,11 @@ def llama_start(msg):
 
 def llama_stop(msg):
     # 只關閉 llama.pid 記錄的行程(含子行程);bat 用 start 另開的 llama-server 以連接埠找出
-    if not os.path.exists(LLAMA_PID):
+    pid_f = llama_paths(msg)[0]
+    if not os.path.exists(pid_f):
         return dict(ok=True, text="本地 AI 不是由擴充功能啟動,不會關閉")
     try:
-        with open(LLAMA_PID, encoding="utf-8") as f:
+        with open(pid_f, encoding="utf-8") as f:
             rec = json.load(f)
     except Exception:
         rec = {}
@@ -347,7 +359,7 @@ def llama_stop(msg):
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(lp)], capture_output=True, creationflags=0x08000000)
         killed.append(lp)
     try:
-        os.remove(LLAMA_PID)
+        os.remove(pid_f)
     except OSError:
         pass
     return dict(ok=True, killed=killed, text="已關閉本地 AI" if killed else "本地 AI 已經結束")
@@ -375,10 +387,11 @@ def main():
         elif cmd == "llama_download":
             r = llama_download(msg)
         elif cmd == "llama_tail":
-            r = dict(ok=True, text=log_tail(LLAMA_LOG, 8))
+            r = dict(ok=True, text=log_tail(llama_paths(msg)[1], 8))
         elif cmd == "open_llama_log":
-            if os.path.exists(LLAMA_LOG): os.startfile(LLAMA_LOG)
-            r = dict(ok=os.path.exists(LLAMA_LOG))
+            lf = llama_paths(msg)[1]
+            if os.path.exists(lf): os.startfile(lf)
+            r = dict(ok=os.path.exists(lf))
         elif cmd == "kill":
             r = kill_hung(port()) if is_up(port()) else dict(ok=True, note="服務沒有在執行")
         elif cmd == "open_log":

@@ -44,7 +44,7 @@ function fillTr(d, e) {
   d.querySelector('.src').textContent = e.fix || e.text;
   d.querySelector('.orig')?.remove();
   if (e.fix) {
-    const o = document.createElement('div'); o.className = 'orig'; o.textContent = 'Whisper:' + e.text;
+    const o = document.createElement('div'); o.className = 'orig'; o.textContent = '辨識原文:' + e.text;
     o.style.display = $('showSrc').checked ? '' : 'none';
     d.querySelector('.src').after(o);
   }
@@ -87,6 +87,15 @@ chrome.runtime.onMessage.addListener(m => {
     $('list').appendChild(row(m.entry));
     clearPartial();
     if (keep) scroll();
+  } else if (m.type === 'entry-merge') {
+    // 斷句:同一句被停頓切成好幾段,合併成第一段
+    const e = entries.find(x => x.id === m.id);
+    if (e) { e.text = m.text; e.end = m.end; const d = $('list').querySelector(`[data-id="${m.id}"]`); if (d) fillTr(d, e); }
+    for (const id of m.drop) {
+      const i = entries.findIndex(x => x.id === id);
+      if (i >= 0) entries.splice(i, 1);
+      $('list').querySelector(`[data-id="${id}"]`)?.remove();
+    }
   } else if (m.type === 'entry-update') {
     const e = entries.find(x => x.id === m.id);
     if (e) { e.tr = m.tr; e.fix = m.fix; e.err = m.err; const d = $('list').querySelector(`[data-id="${m.id}"]`); if (d) fillTr(d, e); }

@@ -4,6 +4,9 @@ server/server.prev.log
 server/llama.pid
 server/llama.log
 server/llama.log.prev
+server/llama2.pid
+server/llama2.log
+server/llama2.log.prev
 server/llama_get.json
 # 辨識比較測試的報告
 server/bench/

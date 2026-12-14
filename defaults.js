@@ -36,6 +36,7 @@ const LC_DEFAULTS = {
   llamaExe: '',             // 內建啟動用的 llama-server.exe;空白 = 用「下載 / 更新」安裝的版本
   llamaModelDir: '',        // 模型資料夾(往下 3 層找 .gguf)
   llamaModelFile: '',       // 選用的模型(相對於模型資料夾的路徑)
+  llamaStepFile: '',        // 斷句 / 校正用的模型(空白 = 跟翻譯相同;不同時另外啟動一個 llama-server,連接埠 +1)
   llamaNgl: '',             // GPU 層數;空白 = 自動(依顯示卡記憶體)
   llamaCtx: 4096,           // context 長度
   llamaExtra: '',           // 其他 llama-server 參數
@@ -55,6 +56,16 @@ const LC_DEFAULTS = {
   apiKeyOpenai: '', apiModelOpenai: '',
   apiKeyClaude: '', apiModelClaude: 'claude-haiku-5-5',
   apiKeyGemini: '', apiModelGemini: '',
+  // 斷句與校正(v1.18.0):辨識結果 →(斷句)→(校正)→ 翻譯,每步可選不同的 AI 與模型
+  segMode: 'off',            // off 依停頓切句 / rule 規則斷句(不用 AI)/ ai AI 斷句
+  segWait: 1.5,              // 句子沒講完時,最多等下一段幾秒
+  segAi: 'llama',            // AI 斷句用:llama 本機 AI / api 雲端 API
+  segModel: '',              // 模型;空白 = 跟翻譯設定相同
+  segUrl: '',                // 本機 AI 另一個位址;空白 = 跟翻譯設定相同
+  fixMode: 'off',            // off 不校正 / ai AI 校正
+  fixAi: 'llama',
+  fixModel: '',
+  fixUrl: '',
   apiPreset: 'generic',      // generic 翻譯 / correct 校正+翻譯
   deeplKey: '',
   skipSameLang: true,
@@ -88,4 +99,14 @@ const LC_DEFAULTS = {
 
 function lcLoad() {
   return new Promise(r => chrome.storage.local.get(LC_DEFAULTS, r));
+}
+
+// 本機 AI 由擴充功能內建啟動(自動啟動 + 內建啟動 + 已選模型檔):實際用的是「啟動時載入的模型」
+function lcLlamaOwn(set) {
+  const mode = set.llamaLaunch || (String(set.llamaCmd || '').trim() ? 'cmd' : 'builtin');
+  return !!set.llamaAutoStart && mode === 'builtin' && !!set.llamaModelFile;
+}
+// 模型檔 → 請求用的模型名稱(檔名去掉 .gguf 與分割檔編號)
+function lcLlamaModelName(file) {
+  return String(file || '').split(/[\\/]/).pop().replace(/\.gguf$/i, '').replace(/-0*1-of-\d+$/i, '');
 }

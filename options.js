@@ -208,6 +208,19 @@ async function llamaBtn(type, busy) {
 }
 $('llamaStartBtn').onclick = () => llamaBtn('llamaStart', '啟動中,等待模型載入…');
 $('llamaStopBtn').onclick = () => llamaBtn('llamaStop', '關閉中…');
+// 本機 AI 程式:選了就填入預設位址;位址符合哪個程式就顯示哪個
+$('llamaKind').addEventListener('change', () => {
+  const v = $('llamaKind').value;
+  if (!v) return;
+  $('llamaUrl').value = v;
+  $('llamaUrl').dispatchEvent(new Event('change'));
+});
+function llamaKindShow() {
+  const u = $('llamaUrl').value.trim().replace(/\/+$/, '').replace(/\/v1$/, '').replace('localhost', '127.0.0.1');
+  $('llamaKind').value = [...$('llamaKind').options].some(o => o.value === u) ? u : '';
+}
+$('llamaUrl').addEventListener('input', llamaKindShow);
+$('llamaUrl').addEventListener('change', llamaKindShow);
 $('llamaLogBtn').onclick = async () => {
   const r = await chrome.runtime.sendMessage({ type: 'nativeCmd', msg: { cmd: 'open_llama_log' } });
   if (!r.ok) { const m = $('llamaMsg'); m.className = 'msg bad'; m.textContent = r.error || '還沒有記錄(內建啟動過才會有 server\\llama.log)'; }
@@ -218,8 +231,21 @@ function llamaLaunchShow() {
   const b = $('llamaLaunch').value === 'builtin';
   $('llamaBuiltinBox').style.display = b ? '' : 'none';
   $('llamaCmdBox').style.display = b ? 'none' : '';
+  llamaOwnShow();
 }
-$('llamaLaunch').addEventListener('change', () => { llamaLaunchShow(); if ($('llamaLaunch').value === 'builtin') { llamaScan(); llamaDlInfo(); } });
+// 自動啟動 + 內建啟動:擴充功能只載入下面選的模型,上面的「模型」用不到,藏起來避免兩邊不一致
+const llamaOwn = () => $('llamaAutoStart').checked && $('llamaLaunch').value === 'builtin';
+function llamaOwnShow() {
+  const own = llamaOwn(), f = $('llamaModelFile').value;
+  $('llamaModelRow').style.display = own ? 'none' : '';
+  $('llamaModels').style.display = own ? 'none' : '';
+  $('llamaModelEffRow').style.display = own ? '' : 'none';
+  $('llamaModelEff').textContent = own ? '實際使用:下面「啟動時載入的模型」' + (f ? '(' + f + ')' : '(尚未選擇)') : '';
+}
+// 翻譯實際用的本機 AI 模型名稱(斷句、校正的模型空白時也跟這個相同)
+const llamaModelNow = () => llamaOwn() && $('llamaModelFile').value ? lcLlamaModelName($('llamaModelFile').value) : $('llamaModel').value;
+['llamaAutoStart', 'llamaModelFile', 'llamaStepFile'].forEach(id => $(id).addEventListener('change', () => { llamaOwnShow(); stepShow(); }));
+$('llamaLaunch').addEventListener('change', () => { llamaLaunchShow(); stepShow(); if ($('llamaLaunch').value === 'builtin') { llamaScan(); llamaDlInfo(); } });
 
 const fmtGB = n => n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + ' GB' : Math.round(n / (1 << 20)) + ' MB';
 async function llamaScan() {
@@ -238,6 +264,19 @@ async function llamaScan() {
     const o = document.createElement('option'); o.value = cur; o.textContent = cur + '(找不到檔案)'; sel.appendChild(o);
   }
   sel.value = cur;
+  // 斷句 / 校正用的模型:同一份清單,第一項是「跟翻譯相同」
+  const ss = $('llamaStepFile'), scur = ss.value;
+  ss.textContent = '';
+  const s0 = document.createElement('option'); s0.value = ''; s0.textContent = '(跟翻譯相同)'; ss.appendChild(s0);
+  for (const m of r.models) {
+    const o = document.createElement('option'); o.value = m.file; o.textContent = `${m.file}(${fmtGB(m.size)})`; ss.appendChild(o);
+  }
+  if (scur && ![...ss.options].some(o => o.value === scur)) {
+    const o = document.createElement('option'); o.value = scur; o.textContent = scur + '(找不到檔案)'; ss.appendChild(o);
+  }
+  ss.value = scur;
+  llamaOwnShow();
+  stepShow();
   msg.textContent = r.models.length ? `找到 ${r.models.length} 個模型。顯示卡記憶體要放得下模型大小再加約 1 GB,另外還要留給 Whisper。` : '';
 }
 $('llamaModelDir').addEventListener('change', llamaScan);
@@ -249,7 +288,9 @@ async function llamaDlInfo() {
   const msg = $('llamaDlMsg');
   if (!r.ok) { msg.textContent = r.error; return; }
   const dl = r.dl, running = dl && dl.state === 'run' && Date.now() / 1000 - dl.at < 60;
-  let t = r.exists ? `已安裝 ${r.tag || ''}${r.kind ? '(' + r.kind + ')' : ''}:${r.exe}` : '尚未下載 llama-server(按「下載 / 更新」,約 200~700 MB,依顯示卡選 CUDA / Vulkan / CPU 版)';
+  const own = $('llamaExe').value.trim();
+  let t = own ? `使用自訂:${own}(「下載 / 更新」只會更新內建的版本,不影響這個)`
+    : r.exists ? `已安裝 ${r.tag || ''}${r.kind ? '(' + r.kind + ')' : ''}:${r.exe}` : '尚未下載 llama-server(按「下載 / 更新」,約 200~700 MB,依顯示卡選 CUDA / Vulkan / CPU 版)';
   if (running) t = dl.text;
   else if (dl && dl.state === 'error' && Date.now() / 1000 - dl.at < 600) t = '✗ ' + dl.text + '\n' + t;
   else if (dl && dl.state === 'done' && Date.now() / 1000 - dl.at < 600) t = '✓ ' + dl.text;
@@ -258,6 +299,7 @@ async function llamaDlInfo() {
   clearTimeout(dlTimer);
   if (running) dlTimer = setTimeout(llamaDlInfo, 1000);
 }
+$('llamaExe').addEventListener('change', llamaDlInfo);
 $('llamaDl').onclick = async () => {
   $('llamaDl').disabled = true;
   const r = await chrome.runtime.sendMessage({ type: 'nativeCmd', msg: { cmd: 'llama_download' } });
@@ -274,7 +316,10 @@ $('llamaDl').onclick = async () => {
   if (set.dict) setOptions($('dict'), [], set.dict, true);
   if (set.llamaModel) setOptions($('llamaModel'), [], set.llamaModel, true);
   if (set.llamaModelFile) setOptions($('llamaModelFile'), [], set.llamaModelFile, true);
+  if (set.llamaStepFile) setOptions($('llamaStepFile'), [], set.llamaStepFile, true);
   bind(set);
+  llamaKindShow();
+  stepShow();
   $('llamaLaunch').value = set.llamaLaunch || (set.llamaCmd.trim() ? 'cmd' : 'builtin');   // 舊設定有填啟動指令的沿用
   llamaLaunchShow();
   if ($('llamaLaunch').value === 'builtin' && set.engine === 'llama') { llamaScan(); llamaDlInfo(); }
@@ -286,3 +331,93 @@ $('llamaDl').onclick = async () => {
   probe();
 })();
 $('engine').addEventListener('change', () => { if ($('engine').value === 'llama' && $('llamaLaunch').value === 'builtin') { llamaScan(); llamaDlInfo(); } });
+
+// ---------- 斷句與校正(v1.18.0) ----------
+const SEG_HINT = {
+  off: '跟原本一樣:講話停頓就切成一句,最快,但一句話中間停頓會被切成兩半。',
+  rule: '不用 AI:片段結尾看起來還沒講完(助詞、て形、逗號、連接詞)就等下一段接起來再翻譯。',
+  ai: '先用規則判斷要等多久,再交給 AI 把片段重組成完整的句子(合併被切斷的、分開擠在一起的)。AI 失敗時改用規則斷句。'
+};
+// 內建啟動時斷句 / 校正實際用的模型檔(空白 = 跟翻譯同一個)
+const ownStepFile = () => { const f = $('llamaStepFile').value; return f && f !== $('llamaModelFile').value ? f : ''; };
+function stepKey(ai, model, url) {
+  // 實際會用到的 AI 與模型(空白 = 跟翻譯相同)
+  if (ai === 'llama' && llamaOwn()) return ownStepFile() ? 'llama|step|' + ownStepFile() : 'llama|' + $('llamaUrl').value.replace(/\/+$/, '') + '|' + llamaModelNow();
+  if (ai === 'llama') return 'llama|' + ((url || '').trim() || $('llamaUrl').value).replace(/\/+$/, '') + '|' + ((model || '').trim() || llamaModelNow());
+  const p = $('apiProvider').value, cur = { openai: $('apiModelOpenai').value, claude: $('apiModelClaude').value, gemini: $('apiModelGemini').value }[p] || '';
+  return 'api|' + p + '|' + ((model || '').trim() || cur);
+}
+function stepShow() {
+  const seg = $('segMode').value, fix = $('fixMode').value, eng = $('engine').value;
+  $('segModeHint').textContent = SEG_HINT[seg] || '';
+  document.querySelectorAll('.segOn').forEach(d => d.style.display = seg === 'off' ? 'none' : '');
+  document.querySelector('.segAiBox').style.display = seg === 'ai' ? '' : 'none';
+  document.querySelector('.fixAiBox').style.display = fix === 'ai' ? '' : 'none';
+  // 內建啟動:本機 AI 的模型改用「斷句 / 校正用的模型」,藏起模型、位址欄位
+  const own = llamaOwn(), sf = ownStepFile();
+  const ownText = '內建啟動的「斷句 / 校正用的模型」:' + (sf ? `${sf}(另外啟動,連接埠 ${(() => { try { return (Number(new URL($('llamaUrl').value).port) || 80) + 1; } catch { return 8081; } })()})`
+    : `跟翻譯相同(${$('llamaModelFile').value || '尚未選擇'})`);
+  for (const k of ['seg', 'fix']) {
+    const isLlama = $(k + 'Ai').value === 'llama';
+    document.querySelector('.' + k + 'Llama').style.display = isLlama && !own ? '' : 'none';
+    document.querySelectorAll('.' + k + 'Pick').forEach(d => d.style.display = isLlama && own ? 'none' : '');
+    const o = document.querySelector('.' + k + 'Own');
+    o.style.display = isLlama && own ? '' : 'none';
+    o.querySelector('.ownStep').textContent = ownText;
+  }
+  // 說明會怎麼呼叫:同一個通用模型自動合併;純翻譯模型不能做斷句、校正
+  const msgs = [];
+  const preset = eng === 'api' ? $('apiPreset').value : $('llamaPreset').value;
+  const general = preset === 'generic' || preset === 'correct';
+  const trKey = eng === 'llama' ? 'llama|' + $('llamaUrl').value.replace(/\/+$/, '') + '|' + llamaModelNow()
+    : eng === 'api' ? stepKey(eng, '', '') : eng;
+  const segKey = seg === 'ai' ? stepKey($('segAi').value, $('segModel').value, $('segUrl').value) : '';
+  const fixKey = fix === 'ai' ? stepKey($('fixAi').value, $('fixModel').value, $('fixUrl').value) : '';
+  const PURE = { hymt: 'HY-MT', sakura: 'Sakura', plamo: 'PLaMo 3 Translate' };
+  for (const [k, name] of [[segKey, '斷句'], [fixKey, '校正']]) {
+    if (k && k === trKey && !general) msgs.push(`⚠ ${name}跟翻譯用同一個模型,但翻譯設定是純翻譯模型(${PURE[preset] || preset}),做不到${name};`
+      + (own && k.startsWith('llama|') ? '請在上方「斷句 / 校正用的模型」選一個通用模型(Qwen、Gemma 等)。' : `請替${name}選一個通用模型(Qwen3、Gemma 等)。`));
+  }
+  // 斷句 / 校正用的模型本身是純翻譯模型
+  if (own && sf && /plamo|hy-?mt|sakura/i.test(sf) && [segKey, fixKey].some(k => k.startsWith('llama|step|')))
+    msgs.push('⚠ 「斷句 / 校正用的模型」看起來是純翻譯模型,做不到斷句、校正;請改選通用模型(Qwen、Gemma 等)。');
+  if (segKey && fixKey && segKey === fixKey) msgs.push('斷句與校正用同一個模型:合併成一次呼叫。');
+  if (segKey && segKey === trKey && general && (!fixKey || fixKey === segKey)) msgs.push('斷句' + (fixKey ? '、校正' : '') + '與翻譯用同一個通用模型:全部合併成一次呼叫。');
+  else if (fixKey && fixKey === trKey && general) msgs.push('校正與翻譯用同一個通用模型:合併成一次呼叫(校正+翻譯)。');
+  // 同一個本機 AI 位址換不同模型:llama-server router 一次只載入一個模型時會一直切換
+  const lu = $('llamaUrl').value.replace(/\/+$/, '');
+  for (const k of [segKey, fixKey]) {
+    if (k.startsWith('llama|' + lu + '|') && eng === 'llama' && k !== trKey) {
+      msgs.push('⚠ 同一個本機 AI 位址要用兩個不同的模型:llama-server router 模式若一次只載入一個模型(--models-max 1)會一直切換、非常慢;'
+        + '請把 --models-max 設成 2 以上(顯示卡記憶體要放得下),或另開一個本機 AI 填在「本機 AI 位址」。');
+      break;
+    }
+  }
+  $('stepHint').textContent = [...new Set(msgs)].join('\n');
+}
+['segMode', 'fixMode', 'segAi', 'fixAi', 'segModel', 'fixModel', 'segUrl', 'fixUrl', 'engine', 'llamaPreset', 'apiPreset',
+ 'apiProvider', 'llamaModel', 'llamaUrl', 'apiModelOpenai', 'apiModelClaude', 'apiModelGemini']
+  .forEach(id => { $(id).addEventListener('change', stepShow); $(id).addEventListener('input', stepShow); });
+document.querySelectorAll('.stepList').forEach(b => b.onclick = async () => {
+  const step = b.dataset.step, ai = $(step + 'Ai').value;
+  const msg = $(step + 'ListMsg'); msg.className = 'msg'; msg.textContent = '讀取模型清單中…';
+  let ids = [];
+  try {
+    if (ai === 'llama') {
+      const base = ($(step + 'Url').value.trim() || $('llamaUrl').value).replace(/\/+$/, '');
+      const j = await (await fetch(base + '/v1/models')).json();
+      ids = (j.data || j.models || []).map(m => m.id || m.name || m.model).filter(Boolean);
+    } else {
+      const r = await chrome.runtime.sendMessage({ type: 'apiModels' });
+      if (!r.ok) throw new Error(r.error);
+      ids = r.list;
+    }
+  } catch (e) {
+    msg.className = 'msg bad';
+    msg.textContent = '讀取失敗:' + e.message + (ai === 'llama' ? '(本機 AI 要先開著才讀得到;也可以直接輸入模型名稱)' : '');
+    return;
+  }
+  const dl = $(step + 'ModelList'); dl.textContent = '';
+  for (const id of ids) { const o = document.createElement('option'); o.value = id; dl.appendChild(o); }
+  msg.textContent = `找到 ${ids.length} 個模型,點「斷句 / 校正」的模型欄位即可選擇`;
+});

@@ -1,4 +1,4 @@
-# 直播即時字幕（live-caption）v1.17.0
+# 直播即時字幕（live-caption）v1.18.4
 
 Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取瀏覽器分頁的聲音，交給本機的 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 即時轉成文字，再用 Google 翻譯、本機 llama-server、雲端 AI API 或 DeepL 翻譯成**雙語字幕**，顯示在網頁內懸浮框或獨立懸浮視窗，並在側邊面板保留整場紀錄。YouTube、ツイキャス（TwitCasting）、Twitch 或任何有聲音的分頁都能用；另外也能翻譯直播聊天室與影片留言。
 
@@ -98,7 +98,8 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 - **YouTube 影片字幕模式**：影片有字幕時直接翻譯字幕軌，依影片時間同步顯示，不必跑 Whisper；自動字幕會重組成完整句子
 - **自動適應辨識**：依說話音量自動放大偏小的聲音（氣音、ASMR 也抓得到），唱歌 / 背景音樂蓋過人聲時也會定時送辨識；只影響辨識，不改變你聽到的音量
 - **轉錄模型**：Whisper small～large-v3、large-v3-turbo，日文專用 kotoba-whisper-v2.0、Haas-JA；Cohere Transcribe 2 / Nano（CrispASR，GGUF 版），附辨識比較測試工具
-- **翻譯引擎**：Google 翻譯（免設定）、本機 llama-server（HY-MT、Sakura、PLaMo 3、Qwen3 等提示詞預設）、雲端 AI API（OpenAI 相容 / Claude / Gemini）、DeepL API
+- **斷句與校正**：規則斷句（不用 AI）或 AI 斷句、AI 校正聽錯的字；斷句、校正、翻譯可各自選不同的 AI 與模型，同一個通用模型時自動合併成一次呼叫
+- **翻譯引擎**：Google 翻譯（免設定）、本機 AI（llama-server、Ollama、LM Studio 等 OpenAI 相容程式；HY-MT、Sakura、PLaMo 3、Qwen3 等提示詞預設）、雲端 AI API（OpenAI 相容 / Claude / Gemini）、DeepL API
 - **校正 + 翻譯**：LLM 一次完成 Whisper 錯字修正與翻譯
 - **修正字典與翻譯術語表**：替換 / 正規式 / 熱詞，固定人名與梗的譯法；內建約 50 個日文直播用語與約 100 個遊戲詞表
 - **簡轉繁後處理**：OpenCC s2twp 轉成繁體與台灣用語
@@ -107,7 +108,7 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 - **聊天室 / 留言翻譯**：YouTube 直播聊天室與影片留言、TwitCasting 留言、Twitch 聊天室與回放留言；ｗｗｗ、草等笑聲會翻成「哈哈」；譯文保留會員貼圖 / 表情在句子裡的位置；YouTube 社群貼文也有「譯」按鈕
 - **分頁音量控制**：每個分頁各自調整 0～600%，開不開字幕都能用；超過 100% 自動防爆音限幅，字幕辨識不受影響
 - **側邊歷史面板**：整場紀錄，點一句可複製，可匯出 SRT / TXT
-- **自動啟動本地 AI**：需要時自動啟動 llama-server，閒置後自動關閉；「內建啟動」只要指定模型資料夾，可一鍵下載官方 llama-server（CUDA / Vulkan / CPU）
+- **自動啟動本地 AI**：需要時自動啟動 llama-server，閒置後自動關閉；「內建啟動」只要指定模型資料夾，可一鍵下載官方 llama-server（CUDA / Vulkan / CPU）；斷句 / 校正可另選通用模型，自動再啟動一個 llama-server
 
 ## 專案結構
 

@@ -147,7 +147,7 @@
 <div class="row"><label>啟用翻譯</label><input type="checkbox" id="translate"></div>
 <div class="row"><label>翻譯引擎</label><select id="engine">
   <option value="google">Google 翻譯(免費、免設定)</option>
-  <option value="llama">本機 llama-server</option>
+  <option value="llama">本機 AI(llama-server、Ollama、LM Studio…)</option>
   <option value="api">雲端 AI API(OpenAI 相容 / Claude / Gemini)</option>
   <option value="deepl">DeepL API</option></select></div>
 <div class="row"><label>目標語言</label><select id="targetLang">
@@ -158,8 +158,20 @@
 <div class="row"><label>簡轉繁後處理</label><input type="checkbox" id="s2tPost"><span class="hint" style="margin:0">目標為繁中時,把本機模型 / API / DeepL 的結果再經 OpenCC 轉成繁體與台灣用語(需字幕服務在執行)</span></div>
 
 <div class="eng" data-eng="llama">
-<div class="row"><label>llama-server 位址</label><input type="text" id="llamaUrl"><button id="llamaModels">取得模型清單</button></div>
-<div class="row"><label>llama 模型</label><select id="llamaModel"><option value="">(由伺服器決定)</option></select></div>
+<div class="row"><label>本機 AI 程式</label><select id="llamaKind">
+  <option value="">(自訂位址)</option>
+  <option value="http://127.0.0.1:8080">llama-server(llama.cpp)</option>
+  <option value="http://127.0.0.1:11434">Ollama</option>
+  <option value="http://127.0.0.1:1234">LM Studio</option>
+  <option value="http://127.0.0.1:5001">KoboldCpp</option>
+  <option value="http://127.0.0.1:1337">Jan</option>
+  <option value="http://127.0.0.1:5000">text-generation-webui</option>
+  <option value="http://127.0.0.1:8000">vLLM</option></select></div>
+<div class="row"><label>位址</label><input type="text" id="llamaUrl"><button id="llamaModels">取得模型清單</button></div>
+<div class="row" id="llamaModelRow"><label>模型</label><select id="llamaModel"><option value="">(由伺服器決定)</option></select></div>
+<div class="row" id="llamaModelEffRow" style="display:none"><label>模型</label><span id="llamaModelEff" style="color:#8bc34a"></span></div>
+<div class="hint">支援 OpenAI 相容 API 的本機 AI 程式都能用:選上面的程式會填入預設位址(改過連接埠請自行修改),再按「取得模型清單」選模型。
+Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;下方「自動啟動本地 AI」只支援 llama-server,其他程式請自行開啟。</div>
 <div class="hint">router 模式必須指定模型。VRAM 與 Whisper 共用,建議依「轉錄 → 模型」的 VRAM 建議搭配。</div>
 <div class="row"><label>自動啟動本地 AI</label><input type="checkbox" id="llamaAutoStart"></div>
 <div class="row"><label>啟動方式</label><select id="llamaLaunch">
@@ -169,8 +181,11 @@
 <div class="row"><label>llama-server.exe</label><input type="text" id="llamaExe" placeholder="空白 = 使用下載的版本"><button id="llamaDl">下載 / 更新</button></div>
 <div class="hint" id="llamaDlMsg"></div>
 <div class="row"><label>模型資料夾</label><input type="text" id="llamaModelDir" placeholder="例如 E:\llama.cpp\models"><button id="llamaScan">重新讀取</button></div>
-<div class="row"><label>模型</label><select id="llamaModelFile"><option value="">(請先填模型資料夾)</option></select></div>
+<div class="row"><label>啟動時載入的模型</label><select id="llamaModelFile"><option value="">(請先填模型資料夾)</option></select></div>
 <div class="hint" id="llamaScanMsg"></div>
+<div class="row"><label>斷句 / 校正用的模型</label><select id="llamaStepFile"><option value="">(跟翻譯相同)</option></select></div>
+<div class="hint">下方「斷句與校正」選本機 AI 時使用,斷句和校正共用這一個模型。選跟翻譯不同的模型時,會另外啟動一個 llama-server
+(連接埠 = 上方位址 +1,記錄在 server\llama2.log),兩個模型同時佔顯示卡記憶體。純翻譯模型(PLaMo 3 Translate、HY-MT、Sakura)做不了斷句、校正,這裡要選通用模型(Qwen、Gemma 等)。</div>
 <details style="margin:0 0 6px 160px"><summary style="cursor:pointer;color:#aaa;font-size:13px">進階參數</summary>
 <div class="row" style="margin-left:-160px"><label>GPU 層數</label><input type="text" id="llamaNgl" placeholder="空白 = 自動" style="flex:0 0 100px"><span class="hint" style="margin:0">放不下顯示卡記憶體時可調小,例如 30;0 = 只用 CPU</span></div>
 <div class="row" style="margin-left:-160px"><label>context 長度</label><input type="number" id="llamaCtx" min="512" max="131072" step="512"><span class="hint" style="margin:0">字幕翻譯 4096 已足夠,越大越佔顯示卡記憶體</span></div>
@@ -247,6 +262,37 @@
 <div class="row"><label>使用翻譯術語表</label><input type="checkbox" id="useGlossary"><span class="hint" style="margin:0">把目前字典的「翻譯術語表」與熱詞帶進翻譯(在「修正字典」分頁編輯)</span></div>
 <div class="row" id="promptRow"><label>系統提示詞</label><textarea id="llamaPrompt"></textarea></div>
 </div>
+<h2 style="margin-top:18px">斷句與校正</h2>
+<div class="hint">流程:語音辨識 →(斷句)→(校正)→ 翻譯。斷句、校正可以各自選本機 AI 或雲端 API 與不同的模型,翻譯沿用上方的翻譯引擎
+(也可以是 Google 或 DeepL)。本機 AI 的位址、雲端 API 的金鑰沿用上方翻譯設定。</div>
+<div class="row"><label>斷句</label><select id="segMode">
+  <option value="off">依停頓切句(最快,原本的方式)</option>
+  <option value="rule">規則斷句(不用 AI)</option>
+  <option value="ai">AI 斷句</option></select></div>
+<div class="hint" id="segModeHint"></div>
+<div class="row segOn"><label>最多等下一段</label><input type="number" id="segWait" min="0.5" max="5" step="0.5" style="flex:0 0 80px"><span class="hint" style="margin:0">秒;句子看起來還沒講完時等下一段接起來,越長句子越完整、字幕越慢</span></div>
+<div class="segAiBox">
+  <div class="row"><label>AI 斷句使用</label><select id="segAi"><option value="llama">本機 AI</option><option value="api">雲端 API</option></select></div>
+  <div class="row segPick"><label>模型</label><input type="text" id="segModel" list="segModelList" placeholder="空白 = 跟翻譯設定相同"><button class="gray stepList" data-step="seg">取得模型清單</button></div>
+  <div class="row segPick"><label></label><span id="segListMsg" class="msg"></span></div>
+  <div class="row segOwn"><label>模型</label><span class="ownStep" style="color:#8bc34a"></span></div>
+  <div class="row segLlama"><label>本機 AI 位址</label><input type="text" id="segUrl" placeholder="空白 = 跟翻譯設定相同"></div>
+</div>
+<datalist id="segModelList"></datalist>
+<div class="row"><label>校正</label><select id="fixMode">
+  <option value="off">不校正</option>
+  <option value="ai">AI 校正(修正聽錯的字、人名)</option></select></div>
+<div class="fixAiBox">
+  <div class="row"><label>AI 校正使用</label><select id="fixAi"><option value="llama">本機 AI</option><option value="api">雲端 API</option></select></div>
+  <div class="row fixPick"><label>模型</label><input type="text" id="fixModel" list="fixModelList" placeholder="空白 = 跟翻譯設定相同"><button class="gray stepList" data-step="fix">取得模型清單</button></div>
+  <div class="row fixPick"><label></label><span id="fixListMsg" class="msg"></span></div>
+  <div class="row fixOwn"><label>模型</label><span class="ownStep" style="color:#8bc34a"></span></div>
+  <div class="row fixLlama"><label>本機 AI 位址</label><input type="text" id="fixUrl" placeholder="空白 = 跟翻譯設定相同"></div>
+  <div class="hint">字幕顯示校正後的原文,側邊面板保留「辨識原文」對照;AI 改動超過一半的內容時不採用。</div>
+</div>
+<datalist id="fixModelList"></datalist>
+<div class="hint" id="stepHint" style="white-space:pre-line;color:#ffb74d"></div>
+
 <div class="row"><label>測試翻譯</label><input type="text" id="testText" value="今日も配信に来てくれてありがとう！"><button id="test">測試</button></div>
 <div class="row"><label></label><span id="testMsg" class="msg"></span></div>
 
@@ -261,7 +307,7 @@
 <div class="row"><label>翻譯引擎</label><select id="chatEngine">
   <option value="same">跟字幕相同</option>
   <option value="google">Google 翻譯</option>
-  <option value="llama">本機 llama-server</option>
+  <option value="llama">本機 AI(llama-server、Ollama、LM Studio…)</option>
   <option value="api">雲端 AI API</option>
   <option value="deepl">DeepL</option>
 </select></div>

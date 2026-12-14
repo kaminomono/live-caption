@@ -12,7 +12,7 @@ FW_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "
 MODEL_DIR = os.path.join(FW_DIR, "models")
 DICT_DIR = os.path.join(FW_DIR, "dicts")
 CONFIG_PATH = os.path.join(HERE, "server_config.json")
-SERVER_VERSION = "1.7.0"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
+SERVER_VERSION = "1.7.2"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
 SR = 16000
 
 DEFAULT_CONFIG = {
@@ -924,6 +924,7 @@ class Session:
         self.lev = Leveler()
         self.music_last = ""
         self.slow = 0           # 連續辨識過慢的次數
+        self.fails = 0          # 連續轉錄失敗的次數(v1.17.1:偶爾失敗只寫記錄,連續失敗才提示)
         self.closed = False
 
 
@@ -932,6 +933,29 @@ async def send(ws, **k):
         await ws.send(json.dumps(k, ensure_ascii=False))
     except Exception:
         pass
+
+
+FAIL_NOTIFY = 3   # 連續失敗幾句才在選單提示
+
+
+def engine_label():
+    # 錯誤訊息裡說明是哪個辨識程式
+    name = MODEL.get("name") or "?"
+    if MODEL.get("kind") == "haas":
+        return f"Haas-JA 辨識程式(speech.exe)"
+    if MODEL.get("kind") == "ext":
+        return f"{name} 辨識程式(crispasr.exe)"
+    return f"{name} 模型"
+
+
+async def transcribe_failed(sess, e):
+    """一句轉錄失敗:寫進記錄並丟掉這句;連續失敗 FAIL_NOTIFY 句才通知擴充功能(之後每 FAIL_NOTIFY 句提醒一次)"""
+    sess.fails += 1
+    log(f"轉錄失敗({sess.fails}){engine_label()}: {e}")
+    if sess.fails % FAIL_NOTIFY == 0:
+        await send(sess.ws, type="error",
+                   msg=f"{engine_label()}連續 {sess.fails} 句辨識失敗:{e}。"
+                       f"常見原因:顯示卡記憶體不足、驅動過舊、防毒軟體攔截;詳細請看 server.log(設定頁「開啟記錄」)")
 
 
 def trim(sess, snap_base, pos):
@@ -1012,8 +1036,10 @@ async def processor(sess):
             try:
                 text, lang = await infer(sess, transcribe, chunk, sess, True, audio_sec=len(chunk) / SR)
             except Exception as e:
-                await send(sess.ws, type="error", msg=f"轉錄失敗: {e}")
+                await transcribe_failed(sess, e)
                 text, lang = "", None
+            else:
+                sess.fails = 0
             await check_speed(sess, time.time() - t0, len(chunk) / SR)
             sess.seq += 1
             sess.la.reset()
@@ -1046,7 +1072,7 @@ async def music_chunk(sess, buf, base, n):
     try:
         text, lang = await infer(sess, transcribe, chunk, sess, True, True, audio_sec=len(chunk) / SR)
     except Exception as e:
-        await send(sess.ws, type="error", msg=f"轉錄失敗: {e}")
+        await transcribe_failed(sess, e)
         text, lang = "", None
     await check_speed(sess, time.time() - t0, len(chunk) / SR)
     trim(sess, base, n)
@@ -1195,6 +1221,8 @@ async def handle(ws):
                 log("收到關閉要求")
                 await send(ws, type="bye")
                 STOP.set()
+                # 保險:3 秒內沒結束(連線或推論執行緒卡住)就直接結束行程
+                asyncio.get_running_loop().call_later(3, lambda: (log("關閉逾時,強制結束"), sys.stdout.flush(), os._exit(0)))
             elif str(m.get("type", "")).startswith("dict_") or m.get("type") == "convert":
                 try:
                     r = dict_op(m)
@@ -1232,6 +1260,8 @@ async def main():
             log(f"由擴充功能啟動:沒有連線 {ARGS.idle_exit:g} 分鐘後自動結束")
             asyncio.create_task(idle_watch(ARGS.idle_exit))
         await STOP.wait()
+        # 關閉連線可能卡住(推論執行緒、外部辨識程式沒回應):5 秒內沒結束就直接結束行程,避免舊版一直佔著連接埠
+        asyncio.get_running_loop().call_later(5, os._exit, 0)
     EXEC.shutdown(wait=False, cancel_futures=True)
 
 

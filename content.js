@@ -56,6 +56,12 @@
       if (!last.tr && partial.id === m.entry.id && partial.tr) { last.tr = partial.tr; last.preview = true; }
       clearPartial();
       render();
+    } else if (m.type === 'entry-merge') {
+      // 斷句:同一句被停頓切成好幾段,合併成第一段
+      const x = lines.find(l => l.id === m.id);
+      if (x) { x.text = m.text; x.tr = null; x.preview = false; x.at = Date.now(); }
+      lines = lines.filter(l => !m.drop.includes(l.id));
+      render();
     } else if (m.type === 'entry-update') {
       const x = lines.find(l => l.id === m.id);
       if (x) { x.tr = m.tr; x.preview = false; if (m.fix) x.text = m.fix; x.at = Date.now(); render(); }   // 校正模式以校正後原文顯示
