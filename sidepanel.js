@@ -27,6 +27,8 @@ function row(e) {
   const d = document.createElement('div');
   d.className = 'e'; d.dataset.id = e.id;
   const t = document.createElement('div'); t.className = 't'; t.textContent = label(e);
+  if (e.sep) { const g = document.createElement('span'); g.className = 'sep'; g.textContent = '🎵 人聲分離';
+    g.title = '這句先去掉伴奏 / 背景音樂再辨識'; t.append(' ', g); }
   const s = document.createElement('div'); s.className = 'src'; s.textContent = e.text;
   s.style.display = $('showSrc').checked ? '' : 'none';
   const r = document.createElement('div'); r.className = 'tr';
@@ -92,7 +94,12 @@ chrome.runtime.onMessage.addListener(m => {
   } else if (m.type === 'entry-merge') {
     // 斷句:同一句被停頓切成好幾段,合併成第一段
     const e = entries.find(x => x.id === m.id);
-    if (e) { e.text = m.text; e.end = m.end; const d = $('list').querySelector(`[data-id="${m.id}"]`); if (d) fillTr(d, e); }
+    if (e) {
+      e.text = m.text; e.end = m.end;
+      const d = $('list').querySelector(`[data-id="${m.id}"]`);
+      if (m.sep && !e.sep) { e.sep = true; if (d) d.replaceWith(row(e)); }   // 合併的片段有分離過:重畫時間列的標記
+      else if (d) fillTr(d, e);
+    }
     for (const id of m.drop) {
       const i = entries.findIndex(x => x.id === id);
       if (i >= 0) entries.splice(i, 1);

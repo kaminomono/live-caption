@@ -80,7 +80,7 @@ async function offscreenHas(tabId) {
 
 // ---------- 字幕服務(Native Messaging 啟動器) ----------
 const NATIVE_HOST = 'com.livecaption.server';
-const SERVER_VERSION = '1.8.0';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
+const SERVER_VERSION = '1.8.1';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
 
 function nativeCmd(msg) {
   return new Promise(res => {
@@ -227,6 +227,46 @@ async function ensureAllLlama(set) {
   if (!out.length) return { ok: false, error: '目前的設定沒有用到本機 AI(翻譯、斷句、校正都不是本機 AI)' };
   const bad = out.find(r => !r.ok);
   return bad || { ok: true, text: out.map(r => r.text).join(';') };
+}
+
+// ---------- 本地 AI 狀態(設定頁顯示,v1.19.1) ----------
+// slot 1 = 翻譯用;slot 2 = 內建啟動另外選的「斷句 / 校正用的模型」(連接埠 +1;沒有另外選就不列出)
+// 「是不是擴充功能啟動的、載入哪個模型」要問服務啟動器(會開一個行程),15 秒內沿用上次的結果
+const llamaCheckCache = {};
+async function llamaSlotStatus(set, slot, force) {
+  const s = slot === 2 ? stepLlama(set) : set;
+  const port = llamaPort(s), S = llamaSlots[slot];
+  const health = await llamaHealth(s);
+  let c = llamaCheckCache[slot];
+  if (force || !c || c.port !== port || c.health !== health || Date.now() - c.at > 15000) {
+    const r = health === 'down' ? { ok: true, ours: false } : await nativeCmd({ cmd: 'llama_check', port, slot });
+    c = llamaCheckCache[slot] = { port, health, at: Date.now(), ours: !!(r.ok && r.ours), model: (r.ok && r.model) || null };
+  }
+  const own = lcLlamaOwn(set);
+  return { slot, port, url: s.llamaUrl, health, starting: !!(S.ready && S.launching), ours: c.ours, model: c.model,
+           want: own ? llamaWant(s) : null, used: slot === 2 ? stepWanted(set) : llamaWanted(set) };
+}
+async function llamaStatus(force) {
+  const set = await lcLoad();
+  const slots = [await llamaSlotStatus(set, 1, force)];
+  if (lcLlamaOwn(set) && set.llamaStepUrl) slots.push(await llamaSlotStatus(set, 2, force));
+  return { ok: true, slots };
+}
+// 只啟動 / 關閉其中一個(設定頁每一列的按鈕)
+async function llamaSlotStart(slot) {
+  const set = await lcLoad();
+  if (slot === 2) {
+    if (!(lcLlamaOwn(set) && set.llamaStepUrl)) return { ok: false, error: '沒有另外選「斷句 / 校正用的模型」(跟翻譯相同時用的是翻譯那一個)' };
+    return ensureLlama(stepLlama(set));
+  }
+  return ensureLlama(set);
+}
+async function llamaSlotStop(slot) {
+  const set = await lcLoad();
+  const r = await nativeCmd(slot === 2 ? { cmd: 'llama_stop', port: llamaPort(set) + 1, slot: 2 } : { cmd: 'llama_stop', port: llamaPort(set) });
+  delete llamaCheckCache[slot];
+  if (r.ok && slot === 2) r.text = r.killed && r.killed.length ? '已關閉斷句 / 校正用的本地 AI' : '斷句 / 校正用的本地 AI 已經結束或不是擴充功能啟動的';
+  return r;
 }
 
 // 停止字幕後閒置 idleMin 分鐘,關閉由擴充功能啟動的本地 AI(啟動器只關閉自己記錄的行程)
@@ -922,13 +962,13 @@ async function onFinal(m) {
   const tabId = state.tabId;
   if (tabId == null) return;
   const set = await lcLoad();
-  const entry = { id: m.id, t: Date.now(), start: m.start, end: m.end, text: m.text, lang: m.lang, tr: null };
+  const entry = { id: m.id, t: Date.now(), start: m.start, end: m.end, text: m.text, lang: m.lang, tr: null, sep: !!m.sep };
   await histUpdate(tabId, h => h.push(entry));
   // 停止字幕後才送到的最後一句:只記進紀錄(側邊面板),不送到網頁,避免懸浮框在沒開字幕時又跳出來
   const live = state.status === 'running' || state.status === 'connecting';
   const send = live ? broadcast : (msg => chrome.runtime.sendMessage(msg).catch(() => {}));
   send({ type: 'entry', entry });
-  const frag = { id: m.id, text: m.text, lang: m.lang, start: m.start, end: m.end, clip: m.clip, music: !!m.music };
+  const frag = { id: m.id, text: m.text, lang: m.lang, start: m.start, end: m.end, clip: m.clip, music: !!m.music, sep: !!m.sep };
   // 斷句(v1.18.0):先顯示原文,等一下看下一段是不是同一句,合併後再校正、翻譯
   if (set.segMode === 'rule' || set.segMode === 'ai') return segPush(frag, tabId, set, send);
   segChain = segChain.then(() => processGroup(tabId, [frag], set, send)).catch(() => {});
@@ -1145,13 +1185,13 @@ async function processGroup(tabId, frags, set, send) {
   const id = frags[0].id, lang = frags[0].lang;
   const raw = joinText(frags.map(f => f.text), lang);
   if (frags.length > 1) {
-    const drop = frags.slice(1).map(f => f.id), end = frags[frags.length - 1].end;
+    const drop = frags.slice(1).map(f => f.id), end = frags[frags.length - 1].end, sep = frags.some(f => f.sep);
     await histUpdate(tabId, h => {
       const x = h.find(e => e.id === id);
-      if (x) { x.text = raw; x.end = end; }
+      if (x) { x.text = raw; x.end = end; x.sep = sep; }
       for (let i = h.length - 1; i >= 0; i--) if (drop.includes(h[i].id)) h.splice(i, 1);
     });
-    send({ type: 'entry-merge', id, drop, text: raw, end });
+    send({ type: 'entry-merge', id, drop, text: raw, end, sep });
   }
   let fixOn = set.fixMode === 'ai';
   const fixS = fixOn ? stepSet(set, set.fixAi, set.fixModel, set.fixUrl) : null;
@@ -1631,10 +1671,14 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       .then(list => reply({ ok: true, list }), e => reply({ ok: false, error: e.message }));
     return true;
   }
+  if (m.type === 'llamaStatus') { llamaStatus(!!m.force).then(reply, e => reply({ ok: false, error: e.message })); return true; }
+  if (m.type === 'llamaStart' && m.slot) { llamaSlotStart(Number(m.slot)).then(reply); return true; }
+  if (m.type === 'llamaStop' && m.slot) { llamaSlotStop(Number(m.slot)).then(reply); return true; }
   if (m.type === 'llamaStart') {
     lcLoad().then(set => llamaWanted(set) || stepWanted(set) ? ensureAllLlama(set) : ensureLlama(set)).then(reply); return true;
   }
   if (m.type === 'llamaStop') {
+    for (const k in llamaCheckCache) delete llamaCheckCache[k];
     lcLoad().then(async set => {
       const r = await nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) });
       const r2 = await nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) + 1, slot: 2 });

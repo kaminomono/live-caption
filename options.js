@@ -64,11 +64,32 @@ function srvState(ok, h) {
       + (h.loaded ? `;已載入 ${h.loaded}` : '');
   } else { e.className = 'msg bad'; e.textContent = '未執行'; }
 }
-Srv.onChange((ok, h) => { srvState(ok, h); if (ok && h) applyHello(h); });
+Srv.onChange((ok, h) => { srvState(ok, h); sepState(ok, h); if (ok && h) applyHello(h); });
+
+// ---------- 人聲分離:有沒有安裝、模型有沒有載入、本次服務分離過幾句(資料來自字幕服務) ----------
+function sepState(ok, h) {
+  const e = $('sepState');
+  e.className = 'msg';
+  if (!ok || !h) { e.className = 'msg bad'; e.textContent = '字幕服務沒有執行,無法確認(按上方「啟動服務」後再按「重新檢查」)'; return; }
+  const s = h.sep;
+  if (!s) { e.className = 'msg bad'; e.textContent = '字幕服務是舊版:請按上方「關閉服務」再「啟動服務」'; return; }
+  if (!s.installed) { e.className = 'msg bad'; e.textContent = '✗ 未安裝:' + s.reason; return; }
+  if (s.error) { e.className = 'msg bad'; e.textContent = '✗ ' + s.error + '(修正後請關閉再啟動字幕服務)'; return; }
+  if (!s.device) {
+    e.textContent = '✓ 已安裝;模型會在開始字幕、第一次需要分離時載入'
+      + ($('sepMode').value === 'off' ? '(目前「關閉」)' : '');
+    return;
+  }
+  const ago = s.last ? Math.max(0, Math.round(Date.now() / 1000 - s.last)) : null;
+  const when = ago == null ? '' : ago < 60 ? `,最近一次 ${ago} 秒前` : `,最近一次 ${Math.round(ago / 60)} 分鐘前`;
+  e.textContent = `✓ 運作中:模型已載入(${s.device === 'GPU' ? 'NVIDIA 顯示卡' : 'CPU'});這次啟動服務後已分離 ${s.count} 句${when}`;
+}
+$('sepRecheck').onclick = () => { Srv.close(); probe(); };
+$('sepMode').addEventListener('change', () => sepState(!!(Srv.ws && Srv.ws.readyState === 1), Srv.hello));
 
 async function probe() {
   $('srvState').className = 'msg'; $('srvState').textContent = '檢查中…';
-  try { await Srv.connect(1500); } catch { srvState(false); }
+  try { await Srv.connect(1500); } catch { srvState(false); sepState(false); }
 }
 
 $('srvStart').onclick = async () => {
@@ -206,8 +227,8 @@ async function llamaBtn(type, busy) {
   msg.className = r.ok ? 'msg' : 'msg bad';
   msg.textContent = r.ok ? r.text : r.error;
 }
-$('llamaStartBtn').onclick = () => llamaBtn('llamaStart', '啟動中,等待模型載入…');
-$('llamaStopBtn').onclick = () => llamaBtn('llamaStop', '關閉中…');
+$('llamaStartBtn').onclick = () => llamaBtn('llamaStart', '啟動中,等待模型載入…').then(() => llamaPoll(true));
+$('llamaStopBtn').onclick = () => llamaBtn('llamaStop', '關閉中…').then(() => llamaPoll(true));
 // 本機 AI 程式:選了就填入預設位址;位址符合哪個程式就顯示哪個
 $('llamaKind').addEventListener('change', () => {
   const v = $('llamaKind').value;
@@ -221,10 +242,70 @@ function llamaKindShow() {
 }
 $('llamaUrl').addEventListener('input', llamaKindShow);
 $('llamaUrl').addEventListener('change', llamaKindShow);
-$('llamaLogBtn').onclick = async () => {
-  const r = await chrome.runtime.sendMessage({ type: 'nativeCmd', msg: { cmd: 'open_llama_log' } });
-  if (!r.ok) { const m = $('llamaMsg'); m.className = 'msg bad'; m.textContent = r.error || '還沒有記錄(內建啟動過才會有 server\\llama.log)'; }
-};
+// ---------- 本地 AI 狀態:每個 llama-server 一列(翻譯用 / 斷句 / 校正用),可個別啟動、關閉、開記錄 ----------
+const SLOT_NAME = { 1: '翻譯用 AI', 2: '斷句 / 校正用 AI' };
+const SLOT_LOG = { 1: 'llama.log', 2: 'llama2.log' };
+const modelLabel = m => String(m || '').split('|').map((x, i) => i ? '聲音模組 ' + x : x).join(' + ');
+function slotText(s) {
+  const who = s.ours ? '擴充功能啟動' : '不是擴充功能啟動的';
+  if (s.starting) return ['run', `啟動中,載入模型…(連接埠 ${s.port})`];
+  if (s.health === 'ok' || s.health === 'loading') {
+    const st = s.health === 'ok' ? '✓ 執行中' : '載入模型中…';
+    let t = `${st}(連接埠 ${s.port},${who}` + (s.ours && s.model ? `;模型 ${modelLabel(s.model)}` : '') + ')';
+    if (s.ours && s.want && s.model && s.model !== s.want) t += `  ⚠ 跟設定的 ${modelLabel(s.want)} 不同,按「啟動」會換過去`;
+    return [s.health === 'ok' ? 'ok' : 'run', t];
+  }
+  return ['off', `未執行(連接埠 ${s.port})` + (s.used ? ';開始字幕時會自動啟動' : '')];
+}
+const slotRows = {};
+function slotRow(n) {
+  if (slotRows[n]) return slotRows[n];
+  const d = document.createElement('div'); d.className = 'row';
+  const l = document.createElement('label'); l.textContent = SLOT_NAME[n];
+  const st = document.createElement('span'); st.className = 'msg'; st.style.flex = '1';
+  const mk = (txt, cls, fn) => { const b = document.createElement('button'); b.textContent = txt; if (cls) b.className = cls; b.onclick = fn; return b; };
+  const say = (r, ok) => { st.className = r.ok ? 'msg' : 'msg bad'; st.textContent = r.ok ? (r.text || ok) : r.error; };
+  const start = mk('啟動', '', async () => {
+    st.className = 'msg'; st.textContent = '啟動中,等待模型載入…';
+    say(await chrome.runtime.sendMessage({ type: 'llamaStart', slot: n }), '已啟動'); llamaPoll(true);
+  });
+  const stop = mk('關閉', 'gray', async () => {
+    st.className = 'msg'; st.textContent = '關閉中…';
+    say(await chrome.runtime.sendMessage({ type: 'llamaStop', slot: n }), '已關閉'); llamaPoll(true);
+  });
+  const log = mk('記錄', 'gray', async () => {
+    const r = await chrome.runtime.sendMessage({ type: 'nativeCmd', msg: { cmd: 'open_llama_log', slot: n } });
+    if (!r.ok) { st.className = 'msg bad'; st.textContent = r.error || `還沒有記錄(內建啟動過才會有 server\\${SLOT_LOG[n]})`; }
+  });
+  log.title = 'server\\' + SLOT_LOG[n];
+  d.append(l, st, start, stop, log);
+  $('llamaSlots').appendChild(d);
+  return (slotRows[n] = { d, st, busy: () => /中…$/.test(st.textContent) });
+}
+let llamaPollT = null;
+async function llamaPoll(force) {
+  clearTimeout(llamaPollT);
+  if (!document.hidden && $('llamaAutoStart').checked) {
+    const r = await chrome.runtime.sendMessage({ type: 'llamaStatus', force: !!force }).catch(() => null);
+    const seen = new Set();
+    for (const s of (r && r.ok && r.slots) || []) {
+      seen.add(s.slot);
+      const row = slotRow(s.slot);
+      row.d.style.display = '';
+      if (row.busy() && !s.starting && !force) continue;   // 按鈕回報結果前不要蓋掉「啟動中…」
+      const [k, t] = slotText(s);
+      row.st.className = k === 'off' ? 'msg bad' : 'msg';
+      row.st.style.color = k === 'ok' ? '#8bc34a' : '';
+      row.st.textContent = t;
+    }
+    for (const n in slotRows) if (!seen.has(Number(n))) slotRows[n].d.style.display = 'none';
+  }
+  else for (const n in slotRows) slotRows[n].d.style.display = 'none';   // 沒勾「自動啟動本地 AI」:不顯示
+  llamaPollT = setTimeout(llamaPoll, 4000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) llamaPoll(true); });
+['llamaAutoStart', 'llamaLaunch', 'llamaModelFile', 'llamaStepFile', 'llamaStepMmproj', 'llamaUrl']
+  .forEach(id => $(id).addEventListener('change', () => setTimeout(() => llamaPoll(true), 300)));
 
 // ---------- 內建啟動:啟動方式、模型資料夾、下載 llama-server ----------
 function llamaLaunchShow() {
@@ -341,6 +422,7 @@ $('llamaDl').onclick = async () => {
   showEngine();
   if (location.hash === '#dicts') showPage('dicts');
   probe();
+  llamaPoll(true);
 })();
 $('engine').addEventListener('change', () => { if ($('engine').value === 'llama' && $('llamaLaunch').value === 'builtin') { llamaScan(); llamaDlInfo(); } });
 

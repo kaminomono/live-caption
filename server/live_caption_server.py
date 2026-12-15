@@ -12,7 +12,7 @@ FW_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "
 MODEL_DIR = os.path.join(FW_DIR, "models")
 DICT_DIR = os.path.join(FW_DIR, "dicts")
 CONFIG_PATH = os.path.join(HERE, "server_config.json")
-SERVER_VERSION = "1.8.0"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
+SERVER_VERSION = "1.8.1"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
 SR = 16000
 
 DEFAULT_CONFIG = {
@@ -128,6 +128,21 @@ try:
 except Exception as e:
     vocal_sep = None
     log(f"人聲分離模組載入失敗: {e}")
+    VOCAL_SEP_IMPORT_ERR = str(e)
+
+# 本次服務啟動後人聲分離處理過的句數(設定頁顯示「有沒有在運作」)
+SEP_COUNT = {"n": 0, "last": 0.0}
+
+
+def sep_status():
+    """設定頁顯示用:有沒有安裝、模型載入了沒(GPU / CPU)、本次服務分離過幾句"""
+    if vocal_sep is None:
+        return dict(installed=False, reason="人聲分離模組載入失敗:" + globals().get("VOCAL_SEP_IMPORT_ERR", "請查看 server.log"))
+    ok, why = vocal_sep.available()
+    o = vocal_sep._SEP["obj"]
+    return dict(installed=ok, reason=why, device=o.device if o else None,
+                error=vocal_sep.error() if ok and not o else None,
+                count=SEP_COUNT["n"], last=SEP_COUNT["last"])
 
 # 最近幾句的聲音(給「聽音重新辨識」取用):key = 連線編號:句子編號 → int16 PCM
 CLIPS = collections.OrderedDict()
@@ -819,6 +834,8 @@ def maybe_separate(audio, sess, music):
     if probe:
         sess.sep_probe = now
     voc = s.separate(audio)
+    SEP_COUNT["n"] += 1
+    SEP_COUNT["last"] = time.time()
     m = rms(audio)
     acc = 1 - (rms(voc) / m) ** 2 if m > 1e-6 else 0.0   # 伴奏(背景音樂)佔的能量比例
     if mode == "auto":
@@ -1233,7 +1250,7 @@ async def handle(ws):
     peer = getattr(ws, "remote_address", None)
     await send(ws, type="hello", version=SERVER_VERSION, dicts=list_dicts(), models=list_models(),
                loaded=MODEL["name"], default_model=CFG["model"], cuda=CUDA_N > 0,
-               device=MODEL["device"], compute_type=MODEL["ct"])
+               device=MODEL["device"], compute_type=MODEL["ct"], sep=sep_status())
     sess = None
     task = None
     loop = asyncio.get_running_loop()
