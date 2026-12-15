@@ -191,4 +191,6 @@ $('updRun').onclick = async () => {
     : `無法自動執行(${(r && r.error) || '未知錯誤'}),請手動執行擴充功能資料夾裡的「更新.bat」`;
 };
 $('updReload').onclick = () => chrome.runtime.reload();
-$('updLog').onclick = () => chrome.tabs.create({ url: 'https://github.com/kaminomono/live-caption/commits/main' });
+// 開這個版本的 Release 頁(更新內容);舊資料沒有網址時開 Releases 清單
+$('updLog').onclick = () => chrome.storage.local.get('updateInfo', o =>
+  chrome.tabs.create({ url: (o.updateInfo && o.updateInfo.url) || 'https://github.com/kaminomono/live-caption/releases' }));

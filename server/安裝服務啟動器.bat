@@ -28,6 +28,12 @@ choice /C YN /T 10 /D N /N /M "請選擇 [Y/N]: "
 set "COHERE="
 if not errorlevel 2 set "COHERE=1"
 echo.
+echo  是否安裝人聲分離?(歌回、背景音樂大聲時先去掉伴奏再辨識;onnxruntime 約 300MB + 模型 66MB)
+echo  [Y] 安裝 / 更新   [N] 不安裝(預設,10 秒後自動選擇)
+choice /C YN /T 10 /D N /N /M "請選擇 [Y/N]: "
+set "SEP="
+if not errorlevel 2 set "SEP=1"
+echo.
 echo  是否下載 llama-server(本地 AI 翻譯「內建啟動」用,依顯示卡選 CUDA / Vulkan / CPU 版,約 200~700MB)?
 echo  [Y] 下載 / 更新   [N] 不下載(預設,10 秒後自動選擇;之後也可在設定頁下載)
 choice /C YN /T 10 /D N /N /M "請選擇 [Y/N]: "
@@ -87,6 +93,11 @@ if defined COHERE (
   echo    ── Cohere Transcribe 2
   "%PY%" "%~dp0setup_cohere.py"
   if errorlevel 1 echo    ⚠ Cohere Transcribe 2 安裝失敗,不影響字幕服務;可稍後重新執行本檔
+)
+if defined SEP (
+  echo    ── 人聲分離
+  "%PY%" "%~dp0setup_sep.py"
+  if errorlevel 1 echo    ⚠ 人聲分離安裝失敗,不影響字幕服務;可稍後重新執行本檔
 )
 if defined LLAMA (
   echo    ── llama-server

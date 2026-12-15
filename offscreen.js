@@ -116,7 +116,7 @@ function connect() {
       partial: settings.partial, context: settings.context, silence_ms: settings.silenceMs,
       haas_keywords: settings.haasKeywords,
       max_sec: settings.maxSec, vad_threshold: settings.vadThreshold,
-      agc: settings.agc, music: settings.music
+      agc: settings.agc, music: settings.music, sep: settings.sepMode
     }));
   };
   ws.onmessage = e => {

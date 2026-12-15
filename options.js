@@ -275,6 +275,17 @@ async function llamaScan() {
     const o = document.createElement('option'); o.value = scur; o.textContent = scur + '(找不到檔案)'; ss.appendChild(o);
   }
   ss.value = scur;
+  // 聲音模組(mmproj)
+  const ms = $('llamaStepMmproj'), mcur = ms.value;
+  ms.textContent = '';
+  const m0 = document.createElement('option'); m0.value = ''; m0.textContent = '(不使用)'; ms.appendChild(m0);
+  for (const m of r.mmproj || []) {
+    const o = document.createElement('option'); o.value = m.file; o.textContent = `${m.file}(${fmtGB(m.size)})`; ms.appendChild(o);
+  }
+  if (mcur && ![...ms.options].some(o => o.value === mcur)) {
+    const o = document.createElement('option'); o.value = mcur; o.textContent = mcur + '(找不到檔案)'; ms.appendChild(o);
+  }
+  ms.value = mcur;
   llamaOwnShow();
   stepShow();
   msg.textContent = r.models.length ? `找到 ${r.models.length} 個模型。顯示卡記憶體要放得下模型大小再加約 1 GB,另外還要留給 Whisper。` : '';
@@ -317,6 +328,7 @@ $('llamaDl').onclick = async () => {
   if (set.llamaModel) setOptions($('llamaModel'), [], set.llamaModel, true);
   if (set.llamaModelFile) setOptions($('llamaModelFile'), [], set.llamaModelFile, true);
   if (set.llamaStepFile) setOptions($('llamaStepFile'), [], set.llamaStepFile, true);
+  if (set.llamaStepMmproj) setOptions($('llamaStepMmproj'), [], set.llamaStepMmproj, true);
   bind(set);
   llamaKindShow();
   stepShow();
@@ -357,6 +369,14 @@ function stepShow() {
   const own = llamaOwn(), sf = ownStepFile();
   const ownText = '內建啟動的「斷句 / 校正用的模型」:' + (sf ? `${sf}(另外啟動,連接埠 ${(() => { try { return (Number(new URL($('llamaUrl').value).port) || 80) + 1; } catch { return 8081; } })()})`
     : `跟翻譯相同(${$('llamaModelFile').value || '尚未選擇'})`);
+  // 聽音重新辨識
+  const rc = $('recheckMode').value;
+  document.querySelector('.recheckBox').style.display = rc === 'off' ? 'none' : '';
+  document.querySelectorAll('.recheckLlama').forEach(d => d.style.display = rc === 'llama' && !own ? '' : 'none');
+  document.querySelector('.recheckOwn').style.display = rc === 'llama' && own ? '' : 'none';
+  document.querySelector('.recheckOwn .ownStep').textContent = ownText
+    + ($('llamaStepMmproj').value ? '+ 聲音模組 ' + $('llamaStepMmproj').value : '(尚未選聲音模組)');
+  document.querySelector('.recheckGemini').style.display = rc === 'gemini' ? '' : 'none';
   for (const k of ['seg', 'fix']) {
     const isLlama = $(k + 'Ai').value === 'llama';
     document.querySelector('.' + k + 'Llama').style.display = isLlama && !own ? '' : 'none';
@@ -393,9 +413,18 @@ function stepShow() {
       break;
     }
   }
+  if (rc === 'llama' && own && !$('llamaStepMmproj').value)
+    msgs.push('⚠ 聽音重新辨識(本機):請在上方內建啟動選「聲音模組(mmproj)」,並把「斷句 / 校正用的模型」換成能聽聲音的模型(例如 Gemma 4 E4B)。');
+  if (rc === 'llama' && own && $('llamaStepMmproj').value && !ownStepFile() && PURE[preset] && eng === 'llama')
+    msgs.push('⚠ 聽音重新辨識會用翻譯的模型(純翻譯模型),請在「斷句 / 校正用的模型」選能聽聲音的通用模型。');
+  if (rc === 'gemini' && !$('apiKeyGemini').value.trim())
+    msgs.push('⚠ 聽音重新辨識(Gemini):請先在上方雲端 API 填 Gemini API Key。');
+  if (rc === 'gemini' && !$('recheckGeminiModel').value.trim() && !$('apiModelGemini').value.trim())
+    msgs.push('⚠ 聽音重新辨識(Gemini):請填 Gemini 模型。');
   $('stepHint').textContent = [...new Set(msgs)].join('\n');
 }
 ['segMode', 'fixMode', 'segAi', 'fixAi', 'segModel', 'fixModel', 'segUrl', 'fixUrl', 'engine', 'llamaPreset', 'apiPreset',
+ 'recheckMode', 'recheckGeminiModel', 'apiKeyGemini', 'llamaStepMmproj',
  'apiProvider', 'llamaModel', 'llamaUrl', 'apiModelOpenai', 'apiModelClaude', 'apiModelGemini']
   .forEach(id => { $(id).addEventListener('change', stepShow); $(id).addEventListener('input', stepShow); });
 document.querySelectorAll('.stepList').forEach(b => b.onclick = async () => {

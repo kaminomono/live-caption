@@ -136,6 +136,13 @@
 <div class="row"><label>唱歌 / 背景音樂時也辨識</label><input type="checkbox" id="music"></div>
 <div class="hint">歌聲或音樂蓋過人聲時 VAD 常判斷不到語音;開啟後只要持續有聲音,每約 8 秒整段送辨識一次。
 這類段落沒有 VAD 把關,會用較嚴格的條件丟掉「可能沒有人聲」的結果,並略過與上一段相同的句子(純音樂常見的幻覺)。</div>
+<div class="row"><label>人聲分離</label><select id="sepMode">
+  <option value="off">關閉</option>
+  <option value="auto">自動(偵測到背景音樂時)</option>
+  <option value="on">每句都分離</option></select></div>
+<div class="hint">辨識前先去掉伴奏 / 背景音樂,只留人聲(歌回、BGM 很大聲時較準)。需要先執行 server\安裝服務啟動器.bat,人聲分離選 Y。
+自動:唱歌段落一定分離,其他時候每 30 秒試一句,伴奏明顯就接下來 60 秒每句都分離;沒有背景音樂時用原本的聲音(分離反而可能變差)。
+NVIDIA 顯示卡約多佔 1 GB 顯示卡記憶體、每句多約 0.1~0.5 秒;沒有 NVIDIA 顯示卡會用 CPU,每句可能多 1~3 秒。</div>
 
 <h2>YouTube 影片字幕模式</h2>
 <div class="row"><label>有字幕就只翻譯字幕</label><input type="checkbox" id="ccMode"><span class="hint" style="margin:0">影片與直播存檔有字幕時,直接翻譯字幕(人工字幕優先,沒有才用自動字幕),不聽音訊也不用 Whisper</span></div>
@@ -184,6 +191,8 @@ Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;�
 <div class="row"><label>啟動時載入的模型</label><select id="llamaModelFile"><option value="">(請先填模型資料夾)</option></select></div>
 <div class="hint" id="llamaScanMsg"></div>
 <div class="row"><label>斷句 / 校正用的模型</label><select id="llamaStepFile"><option value="">(跟翻譯相同)</option></select></div>
+<div class="row"><label>聲音模組(mmproj)</label><select id="llamaStepMmproj"><option value="">(不使用)</option></select></div>
+<div class="hint">「聽音重新辨識」選本機 AI 時才需要:「斷句 / 校正用的模型」要選能聽聲音的模型(例如 Gemma 4 E4B),這裡選它的聲音模組(檔名含 mmproj)。</div>
 <div class="hint">下方「斷句與校正」選本機 AI 時使用,斷句和校正共用這一個模型。選跟翻譯不同的模型時,會另外啟動一個 llama-server
 (連接埠 = 上方位址 +1,記錄在 server\llama2.log),兩個模型同時佔顯示卡記憶體。純翻譯模型(PLaMo 3 Translate、HY-MT、Sakura)做不了斷句、校正,這裡要選通用模型(Qwen、Gemma 等)。</div>
 <details style="margin:0 0 6px 160px"><summary style="cursor:pointer;color:#aaa;font-size:13px">進階參數</summary>
@@ -291,6 +300,20 @@ Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;�
   <div class="hint">字幕顯示校正後的原文,側邊面板保留「辨識原文」對照;AI 改動超過一半的內容時不採用。</div>
 </div>
 <datalist id="fixModelList"></datalist>
+<div class="row"><label>聽音重新辨識</label><select id="recheckMode">
+  <option value="off">關閉</option>
+  <option value="llama">本機 AI(能聽聲音的模型)</option>
+  <option value="gemini">Gemini(雲端)</option></select></div>
+<div class="recheckBox">
+  <div class="row recheckLlama"><label>模型</label><input type="text" id="recheckModel" placeholder="空白 = 跟校正設定相同"></div>
+  <div class="row recheckLlama"><label>本機 AI 位址</label><input type="text" id="recheckUrl" placeholder="空白 = 跟校正設定相同"></div>
+  <div class="row recheckOwn"><label>模型</label><span class="ownStep" style="color:#8bc34a"></span></div>
+  <div class="row recheckGemini"><label>Gemini 模型</label><input type="text" id="recheckGeminiModel" placeholder="空白 = 跟上方雲端 API 的 Gemini 模型相同"></div>
+  <div class="hint">校正模型覺得「可能聽錯」,或符合規則(唱歌 / 背景音樂段落、字數跟聲音長度不成比例、同一段重複很多次)時,
+把那段聲音交給會聽聲音的 AI 重新辨識;改了就重新翻譯,側邊面板會註記原本的內容。每次最多等 10 秒。
+本機:模型要能聽聲音(Gemma 4 E2B / E4B、Qwen2.5-Omni 等,llama-server 需要載入聲音模組 mmproj)。
+Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。</div>
+</div>
 <div class="hint" id="stepHint" style="white-space:pre-line;color:#ffb74d"></div>
 
 <div class="row"><label>測試翻譯</label><input type="text" id="testText" value="今日も配信に来てくれてありがとう！"><button id="test">測試</button></div>

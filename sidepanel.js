@@ -53,6 +53,8 @@ function fillTr(d, e) {
   else { r.textContent = e.tr || ''; r.className = 'tr'; r.style.display = e.tr ? '' : 'none'; }
   d.querySelector('.err')?.remove();
   if (e.err) { const x = document.createElement('div'); x.className = 'err'; x.textContent = e.err; d.appendChild(x); }
+  d.querySelector('.note')?.remove();
+  if (e.note) { const x = document.createElement('div'); x.className = 'note'; x.textContent = e.note; d.appendChild(x); }
 }
 
 function nearBottom() { const l = $('list'); return l.scrollHeight - l.scrollTop - l.clientHeight < 60; }
@@ -98,7 +100,7 @@ chrome.runtime.onMessage.addListener(m => {
     }
   } else if (m.type === 'entry-update') {
     const e = entries.find(x => x.id === m.id);
-    if (e) { e.tr = m.tr; e.fix = m.fix; e.err = m.err; const d = $('list').querySelector(`[data-id="${m.id}"]`); if (d) fillTr(d, e); }
+    if (e) { e.tr = m.tr; e.fix = m.fix; e.err = m.err; e.note = m.note; const d = $('list').querySelector(`[data-id="${m.id}"]`); if (d) fillTr(d, e); }
   } else if (m.type === 'partial') {
     // 已確定的開頭用白色,還在變動的部分維持灰色;預覽翻譯換句時清空
     const text = m.text || '', st = text.startsWith(m.stable || '') ? (m.stable || '') : '';

@@ -11,6 +11,7 @@ lcLoad = async () => {
     s.llamaModel = lcLlamaModelName(s.llamaModelFile);
     // 斷句 / 校正用本機 AI 時一律用「斷句 / 校正用的模型」(設定頁會藏起各自的模型、位址欄位)
     for (const k of ['seg', 'fix']) if (s[k + 'Ai'] === 'llama') { s[k + 'Model'] = ''; s[k + 'Url'] = ''; }
+    s.recheckModel = ''; s.recheckUrl = '';   // 聽音重新辨識也用「斷句 / 校正用的模型」(要選聲音模組 mmproj)
     // 選了跟翻譯不同的模型:另外啟動一個 llama-server(連接埠 +1)
     if (s.llamaStepFile && s.llamaStepFile !== s.llamaModelFile) {
       s.llamaStepUrl = 'http://127.0.0.1:' + (llamaPort(s) + 1);
@@ -79,7 +80,7 @@ async function offscreenHas(tabId) {
 
 // ---------- 字幕服務(Native Messaging 啟動器) ----------
 const NATIVE_HOST = 'com.livecaption.server';
-const SERVER_VERSION = '1.7.2';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
+const SERVER_VERSION = '1.8.0';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
 
 function nativeCmd(msg) {
   return new Promise(res => {
@@ -129,6 +130,11 @@ async function ensureServer(set) {
 // ready:檢查 / 啟動中的 Promise,完成後設回 null;launching:擴充功能剛啟動、還沒就緒(只有這段期間翻譯才改用 Google)
 const llamaSlots = { 1: { ready: null, launching: false }, 2: { ready: null, launching: false } };
 const slotOf = set => set.slot === 2 || (set.llamaStepUrl && set.llamaUrl === set.llamaStepUrl) ? 2 : 1;
+// 聲音模組(mmproj,聽音重新辨識用):載入在跑「斷句 / 校正用的模型」的那個 llama-server
+// (選了不同模型 → slot 2;跟翻譯相同 → slot 1)
+const llamaMmproj = set => (set.llamaStepMmproj && (slotOf(set) === 2 || !set.llamaStepUrl)) ? set.llamaStepMmproj : '';
+// llama.pid 記錄的模型(含聲音模組),跟目前設定不同就重開
+const llamaWant = set => set.llamaModelFile + (llamaMmproj(set) ? '|' + llamaMmproj(set) : '');
 // 斷句 / 校正用的 llama-server 的設定
 const stepLlama = set => ({ ...set, llamaUrl: set.llamaStepUrl, llamaModelFile: set.llamaStepFile, llamaModel: set.llamaStepModel, slot: 2 });
 const llamaBase = set => set.llamaUrl.replace(/\/+$/, '');
@@ -153,7 +159,7 @@ async function llamaHealth(set) {
 const llamaMode = set => set.llamaLaunch || (set.llamaCmd.trim() ? 'cmd' : 'builtin');
 const llamaStartMsg = set => llamaMode(set) === 'builtin'
   ? { cmd: 'llama_start', mode: 'builtin', exe: set.llamaExe.trim(), model_dir: set.llamaModelDir.trim(), model: set.llamaModelFile,
-      ngl: String(set.llamaNgl ?? '').trim(), ctx: Number(set.llamaCtx) || 4096, extra: set.llamaExtra.trim(), port: llamaPort(set), slot: slotOf(set) }
+      ngl: String(set.llamaNgl ?? '').trim(), ctx: Number(set.llamaCtx) || 4096, extra: set.llamaExtra.trim(), port: llamaPort(set), slot: slotOf(set), mmproj: llamaMmproj(set) }
   : { cmd: 'llama_start', cmdline: set.llamaCmd.trim(), port: llamaPort(set) };
 
 function ensureLlama(set) {
@@ -166,7 +172,7 @@ function ensureLlama(set) {
     if (h !== 'down' && builtin && set.llamaModelFile) {
       // 內建啟動的 llama-server 載入的不是目前選的模型:關掉重開
       const c = await nativeCmd({ cmd: 'llama_check', port: llamaPort(set), slot });
-      if (c.ok && c.ours && c.model && c.model !== set.llamaModelFile) {
+      if (c.ok && c.ours && c.model && c.model !== llamaWant(set)) {
         broadcast({ type: 'notice', text: '切換' + who + '模型,重新啟動中' });
         await nativeCmd({ cmd: 'llama_stop', port: llamaPort(set), slot });
         await new Promise(r => setTimeout(r, 1500));
@@ -207,7 +213,8 @@ function ensureLlama(set) {
 // 翻譯、AI 斷句或 AI 校正有用到本機 AI(而且是預設位址)時才自動啟動
 const stepUsesLlama = set =>
   (set.segMode === 'ai' && set.segAi === 'llama' && !(set.segUrl || '').trim()) ||
-  (set.fixMode === 'ai' && set.fixAi === 'llama' && !(set.fixUrl || '').trim());
+  (set.fixMode === 'ai' && set.fixAi === 'llama' && !(set.fixUrl || '').trim()) ||
+  (set.recheckMode === 'llama' && !(set.recheckUrl || '').trim());
 const llamaWanted = set => set.llamaAutoStart && (
   (set.translate && set.engine === 'llama') || (stepUsesLlama(set) && !set.llamaStepUrl));
 // 內建啟動另外選了「斷句 / 校正用的模型」:另一個 llama-server
@@ -725,12 +732,16 @@ async function claudeCall(p, set) {
   return (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('').trim();
 }
 
+// 訊息內容 → Gemini parts(聽音重新辨識的聲音以 inlineData 傳送)
+const geminiParts = c => typeof c === 'string' ? [{ text: c }]
+  : c.map(x => x.type === 'input_audio' ? { inlineData: { mimeType: 'audio/' + (x.input_audio.format || 'wav'), data: x.input_audio.data } } : { text: x.text || '' });
+
 async function geminiCall(p, set) {
   if (!set.apiKeyGemini) throw new Error('尚未填寫 Gemini API Key');
   if (!set.apiModelGemini) throw new Error('尚未選擇模型');
   const sys = p.messages.filter(m => m.role === 'system').map(m => m.content).join('\n');
   const body = {
-    contents: p.messages.filter(m => m.role !== 'system').map(m => ({ role: 'user', parts: [{ text: m.content }] })),
+    contents: p.messages.filter(m => m.role !== 'system').map(m => ({ role: 'user', parts: geminiParts(m.content) })),
     generationConfig: { temperature: p.params.temperature, maxOutputTokens: 400,
                         thinkingConfig: { thinkingBudget: 0 } }   // 關閉思考以降低延遲
   };
@@ -917,7 +928,7 @@ async function onFinal(m) {
   const live = state.status === 'running' || state.status === 'connecting';
   const send = live ? broadcast : (msg => chrome.runtime.sendMessage(msg).catch(() => {}));
   send({ type: 'entry', entry });
-  const frag = { id: m.id, text: m.text, lang: m.lang, start: m.start, end: m.end };
+  const frag = { id: m.id, text: m.text, lang: m.lang, start: m.start, end: m.end, clip: m.clip, music: !!m.music };
   // 斷句(v1.18.0):先顯示原文,等一下看下一段是不是同一句,合併後再校正、翻譯
   if (set.segMode === 'rule' || set.segMode === 'ai') return segPush(frag, tabId, set, send);
   segChain = segChain.then(() => processGroup(tabId, [frag], set, send)).catch(() => {});
@@ -1018,10 +1029,12 @@ async function aiSegment(frags, set, withFix, withTr) {
   let sys = '你是直播即時字幕的斷句助手。輸入是語音辨識依停頓切出的片段(依時間順序),一句話可能被切成好幾段,也可能好幾句擠在同一段。\n'
     + '請重新組成完整、自然的句子:合併被切斷的句子,把擠在一起的不同句子分開,視需要補上句尾標點。\n';
   sys += withFix ? '同時只修正明顯的語音辨識錯字(同音字、人名、專有名詞寫錯),沒把握就保持原樣;不要潤飾、不要增刪內容。\n'
+    + '句子讀起來不合理、很可能聽錯但不知道怎麼改時,該句的 unsure 設為 true。\n'
                  : '不可以改寫、增刪任何內容,只能調整斷句與標點。\n';
+  const uq = withFix ? ',"unsure":false' : '';
   if (withTr) sys += `每一句再翻譯成自然口語的${tlName}。` + (set.llamaPrompt ? '翻譯風格補充:' + set.llamaPrompt : '') + '\n'
-    + '只輸出 JSON:{"sentences":[{"src":"原文句子","tr":"譯文"}]}';
-  else sys += '只輸出 JSON:{"sentences":["句子1","句子2"]}';
+    + `只輸出 JSON:{"sentences":[{"src":"原文句子","tr":"譯文"${uq}}]}`;
+  else sys += withFix ? `只輸出 JSON:{"sentences":[{"src":"句子1"${uq}}]}` : '只輸出 JSON:{"sentences":["句子1","句子2"]}';
   const names = knownNames(set), lang = frags[0].lang;
   const terms = withTr ? hitTerms(frags.map(f => f.text).join(''), set, lang) : [];
   let u = '';
@@ -1030,13 +1043,17 @@ async function aiSegment(frags, set, withFix, withTr) {
   const prev = prevLines(set);
   if (prev.length) u += '【前文】\n' + prev.map(p => p.src).join('\n') + '\n';
   u += '【片段】\n' + frags.map((f, i) => `${i + 1}. ${f.text}`).join('\n');
-  const item = withTr ? { type: 'object', properties: { src: { type: 'string' }, tr: { type: 'string' } }, required: ['src', 'tr'] } : { type: 'string' };
+  const props = { src: { type: 'string' } };
+  if (withTr) props.tr = { type: 'string' };
+  if (withFix) props.unsure = { type: 'boolean' };
+  const item = withTr || withFix ? { type: 'object', properties: props, required: Object.keys(props) } : { type: 'string' };
   const p = { messages: [{ role: 'system', content: sys }, { role: 'user', content: u }], params: { temperature: 0.2 }, json: true,
               schema: { type: 'object', properties: { sentences: { type: 'array', items: item } }, required: ['sentences'] } };
   const o = parseJSON(await aiCall(p, s, set.segAi));
   const arr = o && Array.isArray(o.sentences) ? o.sentences : null;
   if (!arr || !arr.length) throw new Error('AI 斷句回傳格式錯誤');
-  const out = arr.map(x => typeof x === 'string' ? { src: x.trim(), tr: '' } : { src: String(x.src || '').trim(), tr: String(x.tr || '').trim() })
+  const out = arr.map(x => typeof x === 'string' ? { src: x.trim(), tr: '' }
+    : { src: String(x.src || '').trim(), tr: String(x.tr || '').trim(), unsure: x.unsure === true })
     .filter(x => x.src);
   // 檢查內容沒有被改寫:合併後的文字跟原片段差太多就不採用
   const orig = joinText(frags.map(f => f.text), lang), got = joinText(out.map(x => x.src), lang);
@@ -1050,17 +1067,63 @@ async function aiFix(text, lang, set) {
   const s = stepSet(set, set.fixAi, set.fixModel, set.fixUrl);
   const sys = '你是直播即時字幕的校對員。輸入是語音辨識的結果,可能有同音字、錯誤漢字、人名寫錯等錯誤。\n'
     + '只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容、不要翻譯;沒把握就保持原樣。\n'
-    + '只輸出 JSON:{"fix":"修正後的句子"}';
+    + '句子讀起來不合理、很可能聽錯但不知道怎麼改時,unsure 設為 true。\n'
+    + '只輸出 JSON:{"fix":"修正後的句子","unsure":false}';
   const names = knownNames(set), prev = prevLines(set);
   let u = '';
   if (names.length) u += '【已知專有名詞】' + names.join('、') + '\n';
   if (prev.length) u += '【前文】\n' + prev.map(p => p.src).join('\n') + '\n';
   u += '【辨識結果】' + text;
   const p = { messages: [{ role: 'system', content: sys }, { role: 'user', content: u }], params: { temperature: 0.1 }, json: true,
-              schema: { type: 'object', properties: { fix: { type: 'string' } }, required: ['fix'] } };
+              schema: { type: 'object', properties: { fix: { type: 'string' }, unsure: { type: 'boolean' } }, required: ['fix', 'unsure'] } };
   const o = parseJSON(await aiCall(p, s, set.fixAi));
   const fix = o && typeof o.fix === 'string' ? o.fix.trim() : '';
-  return fix && fix !== text && fixOk(text, fix) ? fix : '';
+  const ok = fix && fix !== text && fixOk(text, fix);
+  // AI 想大改(超過一半)也當成「可能聽錯」,交給聽音重新辨識判斷
+  return { fix: ok ? fix : '', unsure: !!(o && o.unsure === true) || !!(fix && fix !== text && !ok) };
+}
+
+// ---------- 聽音重新辨識(v1.19.0) ----------
+// 規則:唱歌 / 背景音樂段落、字數跟聲音長度不成比例、同一段重複很多次
+function suspectReasons(text, frags, lang) {
+  const why = [];
+  if (frags.some(f => f.music)) why.push('唱歌 / 背景音樂段落');
+  const sec = frags.reduce((a, f) => a + Math.max(0, (f.end ?? 0) - (f.start ?? 0)), 0);
+  const core = text.replace(/[\s\p{P}\p{S}]/gu, '');
+  const n = [...core].length, cjk = noSpaceLang(lang, text);
+  const rate = sec > 0 ? n / sec : 0;
+  if (sec >= 3 && rate < (cjk ? 1.2 : 3)) why.push('字數比聲音長度少很多');
+  if (sec >= 1 && rate > (cjk ? 14 : 25)) why.push('字數比聲音長度多很多');
+  const rep = core.match(/(.{2,8}?)\1{3,}/u);
+  if (rep && !/^[はハあアぁァwｗ草ーっッ～〜!！ふフへヘ]+$/u.test(rep[1])) why.push('同一段重複很多次');
+  return why;
+}
+
+// 把這段聲音交給會聽聲音的 AI(本機 llama-server + 聲音模組,或 Gemini)重新辨識
+async function recheckAudio(frags, text, lang, set) {
+  const keys = frags.map(f => f.clip).filter(Boolean);
+  const c = await wsCommand(set.serverUrl, { type: 'clip', keys }, 4000);
+  if (!c.ok || !c.wav) throw new Error(c.error || '取不到這句的聲音');
+  const LN = { ja: '日文', en: '英文', zh: '中文', yue: '粵語', ko: '韓文' }[lang] || '';
+  const sys = `你會聽到直播中的一段${LN}語音(可能有背景音樂、多人說話)。請逐字寫下實際聽到的內容,保持原語言,`
+    + '不要翻譯、不要摘要、不要加說明。下面附的語音辨識結果可能有錯,只能當參考;聽不清楚的地方照辨識結果寫。\n'
+    + '只輸出 JSON:{"text":"聽到的內容"}';
+  const names = knownNames(set);
+  let u = '';
+  if (names.length) u += '【已知專有名詞】' + names.join('、') + '\n';
+  u += '【語音辨識結果(可能有錯)】' + text;
+  const p = { messages: [{ role: 'system', content: sys },
+                         { role: 'user', content: [{ type: 'input_audio', input_audio: { data: c.wav, format: 'wav' } }, { type: 'text', text: u }] }],
+              params: { temperature: 0 }, json: true,
+              schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } };
+  const call = set.recheckMode === 'gemini'
+    ? geminiCall(p, { ...set, apiModelGemini: (set.recheckGeminiModel || '').trim() || set.apiModelGemini })
+    : llamaCall(p, stepSet(set, 'llama', set.recheckModel, set.recheckUrl));
+  const out = await Promise.race([call, new Promise((_, rej) => setTimeout(() => rej(new Error('逾時(10 秒)')), 10000))]);
+  const o = parseJSON(out);
+  const t = o && typeof o.text === 'string' ? o.text.trim() : '';
+  if (t && [...t].length > [...text].length * 2.5 + 10) throw new Error('AI 回傳的內容比原本長太多,不採用');
+  return t;
 }
 
 // 一組片段(斷句後的一句或幾句):合併顯示 → 校正 → 翻譯 → 更新字幕與紀錄
@@ -1109,22 +1172,43 @@ async function processGroup(tabId, frags, set, send) {
     } catch (e) { warns.push('AI 斷句失敗,依規則斷句:' + e.message); }
   }
   if (!parts) parts = [{ src: raw, tr: '', fixed: false, translated: false }];
-  // 校正 + 翻譯(每一句)
+  // 校正(每一句;跟翻譯是同一個通用模型時,留到翻譯時用「校正+翻譯」一次完成)
+  const mergeFix = fixOn && trMergeable(set, set.fixAi, fixS);
+  for (const pt of parts) {
+    pt.fix = '';
+    if (pt.translated || !fixOn || pt.fixed || mergeFix) continue;
+    try { const r = await aiFix(pt.src, lang, set); pt.fix = r.fix; if (r.unsure) pt.unsure = true; }
+    catch (e) { warns.push('AI 校正失敗:' + e.message); }
+  }
+  // 聽音重新辨識(v1.19.0):校正模型覺得可能聽錯,或符合規則時,把這段聲音交給會聽聲音的 AI 重新辨識
+  let note = '';
+  if (set.recheckMode && set.recheckMode !== 'off' && frags.some(f => f.clip)) {
+    const cur = joinText(parts.map(p => p.fix || p.src), lang);
+    const why = suspectReasons(cur, frags, lang);
+    if (parts.some(p => p.unsure)) why.unshift('AI 判斷可能聽錯');
+    if (why.length) {
+      try {
+        const t = await recheckAudio(frags, cur, lang, set);
+        if (t && t !== cur) {
+          parts = [{ src: t, tr: '', fixed: true, translated: false, fix: '' }];   // 改了就整組重新翻譯
+          note = `聽音重新辨識(${why[0]}),原本:${cur}`;
+        } else note = `聽音重新辨識(${why[0]}):結果相同`;
+      } catch (e) { warns.push('聽音重新辨識失敗:' + e.message); }
+    }
+  }
+  // 翻譯(每一句)
   const srcs = [], trs = [];
   let anyErr = '';
   for (const pt of parts) {
-    let src = pt.src, tr = pt.tr, fix = '';
+    let src = pt.src, tr = pt.tr, fix = pt.fix || '';
     if (!pt.translated) {
       let res = null;
       try {
-        if (fixOn && !pt.fixed && trMergeable(set, set.fixAi, fixS)) {
+        if (mergeFix && !pt.fixed) {
           // 校正與翻譯是同一個通用模型:用「校正+翻譯」一次完成
           res = await translate(src, lang, set.fixAi === 'api' ? { ...set, apiPreset: 'correct' } : { ...set, llamaPreset: 'correct' });
           if (res && res.fix && !fixOk(src, res.fix)) res.fix = '';
         } else {
-          if (fixOn && !pt.fixed) {
-            try { fix = await aiFix(src, lang, set); } catch (e) { warns.push('AI 校正失敗:' + e.message); }
-          }
           res = await translate(fix || src, lang, set);
         }
       } catch (e) { anyErr = e.message; }
@@ -1141,8 +1225,8 @@ async function processGroup(tabId, frags, set, send) {
   const fix = finalSrc !== raw ? finalSrc : '';
   const tr = joinText(trs.filter(Boolean), set.targetLang.startsWith('zh') || set.targetLang === 'ja' ? 'ja' : 'en');
   const err = anyErr || warns.join(';');
-  await histUpdate(tabId, h => { const x = h.find(e => e.id === id); if (x) { x.tr = tr; x.fix = fix; x.err = err; } });
-  send({ type: 'entry-update', id, tr, fix, err });
+  await histUpdate(tabId, h => { const x = h.find(e => e.id === id); if (x) { x.tr = tr; x.fix = fix; x.err = err; x.note = note; } });
+  send({ type: 'entry-update', id, tr, fix, err, note });
 }
 
 // 背景服務(service worker)閒置約 30 秒會被 Chrome 暫停,等候中的聊天室請求會被切斷;
@@ -1364,10 +1448,22 @@ function volBadge(tabId, on) {
 }
 
 // ---------- 新版本檢查 ----------
-// 讀 GitHub 上 main 分支的 manifest.json 比對版本號;只提示,不會自動下載或安裝
+// 讀 GitHub「最新 Release」那個版本的 manifest.json 比對版本號;只提示,不會自動下載或安裝
+// (v1.19.0 起改看 Release:推到 main 但還沒發布的修改不會被當成新版本)
 // changelog.json:每版的更新內容與重要程度(v1.17.0),選單與設定頁列出「目前版本之後」的內容
-const UPDATE_MANIFEST = 'https://raw.githubusercontent.com/kaminomono/live-caption/main/manifest.json';
-const UPDATE_CHANGELOG = 'https://raw.githubusercontent.com/kaminomono/live-caption/main/changelog.json';
+const UPDATE_REPO = 'kaminomono/live-caption';
+const UPDATE_RAW = tag => `https://raw.githubusercontent.com/${UPDATE_REPO}/${tag}/`;
+// 最新 Release 的 tag:先用 GitHub API,失敗(例如每小時次數用完)時改看 releases/latest 轉址到哪個 tag
+async function latestReleaseTag() {
+  try {
+    const r = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } });
+    if (r.ok) { const t = (await r.json()).tag_name; if (t) return String(t); }
+  } catch {}
+  const r = await fetch(`https://github.com/${UPDATE_REPO}/releases/latest`, { cache: 'no-store' });
+  const m = /\/releases\/tag\/([^/?#]+)/.exec(r.url || '');
+  if (!m) throw new Error('找不到最新的 Release');
+  return decodeURIComponent(m[1]);
+}
 function verCmp(a, b) {
   const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
   for (let i = 0; i < Math.max(x.length, y.length); i++) {
@@ -1381,21 +1477,22 @@ async function checkUpdate(force = false) {
   if (!force && !set.updateCheck) return { ok: false, error: '已關閉檢查更新' };
   const current = chrome.runtime.getManifest().version;
   try {
-    const r = await fetch(UPDATE_MANIFEST, { cache: 'no-store' });
+    const tag = await latestReleaseTag();
+    const r = await fetch(UPDATE_RAW(tag) + 'manifest.json', { cache: 'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const latest = String((await r.json()).version || '');
     if (!/^\d+(\.\d+)*$/.test(latest)) throw new Error('版本號格式不正確');
     // 更新內容讀不到也不影響版本提示;只保留比目前版本新、且不超過最新版的
     let notes = [];
     try {
-      const c = await fetch(UPDATE_CHANGELOG, { cache: 'no-store' });
+      const c = await fetch(UPDATE_RAW(tag) + 'changelog.json', { cache: 'no-store' });
       if (c.ok) notes = ((await c.json()).versions || [])
         .filter(v => v && /^\d+(\.\d+)*$/.test(v.version) && verCmp(v.version, current) > 0 && verCmp(v.version, latest) <= 0)
         .map(v => ({ version: v.version, date: v.date || '', level: ['important', 'normal', 'minor'].includes(v.level) ? v.level : 'normal',
                      items: (Array.isArray(v.items) ? v.items : []).map(String).slice(0, 20) }))
         .sort((a, b) => verCmp(b.version, a.version));
     } catch {}
-    const info = { latest, checkedAt: Date.now(), notes };
+    const info = { latest, tag, url: `https://github.com/${UPDATE_REPO}/releases/tag/${encodeURIComponent(tag)}`, checkedAt: Date.now(), notes };
     await chrome.storage.local.set({ updateInfo: info });
     return { ok: true, current, ...info, newer: verCmp(latest, current) > 0 };
   } catch (e) {

@@ -12,7 +12,7 @@ FW_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "
 MODEL_DIR = os.path.join(FW_DIR, "models")
 DICT_DIR = os.path.join(FW_DIR, "dicts")
 CONFIG_PATH = os.path.join(HERE, "server_config.json")
-SERVER_VERSION = "1.7.2"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
+SERVER_VERSION = "1.8.0"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
 SR = 16000
 
 DEFAULT_CONFIG = {
@@ -121,6 +121,17 @@ try:
 except Exception as e:
     asr_ext = None
     log(f"Cohere 辨識引擎模組載入失敗: {e}")
+
+# 人聲分離(v1.19.0,Kim_Vocal_2 ONNX;未安裝 onnxruntime 時停用)
+try:
+    import vocal_sep
+except Exception as e:
+    vocal_sep = None
+    log(f"人聲分離模組載入失敗: {e}")
+
+# 最近幾句的聲音(給「聽音重新辨識」取用):key = 連線編號:句子編號 → int16 PCM
+CLIPS = collections.OrderedDict()
+CLIPS_MAX = 100
 
 if get_speech_timestamps is None:
     log("警告:此版 faster-whisper 沒有 VAD 模組,請執行 server\\安裝服務啟動器.bat 選 [2] 強制重新安裝")
@@ -784,7 +795,51 @@ class LocalAgreement:
         self.prev = self.confirmed = ""
 
 
+def rms(a):
+    return float(np.sqrt((a * a).mean())) if len(a) else 0.0
+
+
+def maybe_separate(audio, sess, music):
+    """人聲分離:off 關閉 / on 每句都分離 / auto 偵測到背景音樂時才分離
+    auto:唱歌 / 背景音樂段落一定分離;其他時候每 30 秒試分離一句,伴奏能量佔 35% 以上就進入「音樂模式」60 秒(期間每句都分離)"""
+    mode = getattr(sess, "sep", "off")   # 辨識比較測試的假連線沒有這個設定
+    if mode == "off" or vocal_sep is None:
+        return audio, False
+    now = time.time()
+    in_music = now < sess.sep_until
+    probe = mode == "auto" and not music and not in_music
+    if probe and now - sess.sep_probe < 30:
+        return audio, False
+    s = vocal_sep.get(log)
+    if s is None:
+        if not sess.sep_warned:
+            sess.sep_warned = True
+            sess.notify_error(f"人聲分離無法使用:{vocal_sep.error()};先用原本的聲音辨識")
+        return audio, False
+    if probe:
+        sess.sep_probe = now
+    voc = s.separate(audio)
+    m = rms(audio)
+    acc = 1 - (rms(voc) / m) ** 2 if m > 1e-6 else 0.0   # 伴奏(背景音樂)佔的能量比例
+    if mode == "auto":
+        if music or acc >= 0.35:
+            if not in_music: log(f"人聲分離:偵測到背景音樂(伴奏約 {acc * 100:.0f}%),接下來 60 秒每句都分離")
+            sess.sep_until = now + 60
+            sess.sep_low = 0
+        elif in_music:
+            sess.sep_low = sess.sep_low + 1 if acc < 0.15 else 0
+            if sess.sep_low >= 3:   # 連續 3 句幾乎沒有伴奏:提早結束音樂模式
+                sess.sep_until = 0
+                log("人聲分離:背景音樂已停止")
+        if probe and acc < 0.35:
+            return audio, False      # 試分離但沒有明顯背景音樂:用原本的聲音辨識
+    return voc, True
+
+
 def transcribe(audio, sess, final, music=False):
+    if final:
+        audio, sess.last_sep = maybe_separate(audio, sess, music)
+        sess.last_audio = audio
     m = MODEL["obj"]
     rules, hot = sess.dict.get()
     if MODEL["kind"] == "haas":
@@ -926,6 +981,32 @@ class Session:
         self.slow = 0           # 連續辨識過慢的次數
         self.fails = 0          # 連續轉錄失敗的次數(v1.17.1:偶爾失敗只寫記錄,連續失敗才提示)
         self.closed = False
+        # 人聲分離(v1.19.0)
+        self.sep = opt.get("sep") if opt.get("sep") in ("off", "auto", "on") else "off"
+        self.sep_until = 0.0     # auto:音樂模式到這個時間
+        self.sep_probe = 0.0     # auto:上次試分離的時間
+        self.sep_low = 0
+        self.sep_warned = False
+        self.last_sep = False
+        self.last_audio = None
+        self.uid = uuid.uuid4().hex[:8]
+        self.loop = asyncio.get_running_loop()
+
+    def notify_error(self, msg):
+        # 推論執行緒裡也能送錯誤訊息
+        log(msg)
+        asyncio.run_coroutine_threadsafe(send(self.ws, type="error", msg=msg), self.loop)
+
+    def keep_clip(self, seq):
+        # 記住這句的聲音(人聲分離後的),給聽音重新辨識用
+        if self.last_audio is None:
+            return None
+        key = f"{self.uid}:{seq}"
+        CLIPS[key] = (np.clip(self.last_audio, -1, 1) * 32767).astype(np.int16)
+        while len(CLIPS) > CLIPS_MAX:
+            CLIPS.popitem(last=False)
+        self.last_audio = None
+        return key
 
 
 async def send(ws, **k):
@@ -1048,7 +1129,8 @@ async def processor(sess):
                 suggest_scan(sess, text)
                 sess.prev_text = text
                 await send(sess.ws, type="final", id=sess.seq, text=text, lang=lang,
-                           start=round((base + a) / SR, 2), end=round((base + b) / SR, 2))
+                           start=round((base + a) / SR, 2), end=round((base + b) / SR, 2),
+                           clip=sess.keep_clip(sess.seq), sep=sess.last_sep)
             else:
                 await send(sess.ws, type="partial", id=sess.seq, text="")
             trim(sess, base, cut); last_len = len(sess.buf)
@@ -1088,7 +1170,8 @@ async def music_chunk(sess, buf, base, n):
     await push_glossary(sess)
     sess.prev_text = text
     await send(sess.ws, type="final", id=sess.seq, text=text, lang=lang, music=True,
-               start=round(base / SR, 2), end=round((base + n) / SR, 2))
+               start=round(base / SR, 2), end=round((base + n) / SR, 2),
+               clip=sess.keep_clip(sess.seq), sep=sess.last_sep)
 
 
 def suggest_scan(sess, text):
@@ -1217,6 +1300,17 @@ async def handle(ws):
                 if sess: sess.closed = True
             elif m.get("type") == "ping":
                 await send(ws, type="pong")
+            elif m.get("type") == "clip":
+                # 聽音重新辨識:取回幾句的聲音(中間隔 0.25 秒靜音),16kHz 單聲道 WAV(base64)
+                import base64
+                parts = [CLIPS[k] for k in (m.get("keys") or []) if k in CLIPS]
+                if not parts:
+                    await send(ws, type="clip", ok=False, error="找不到這句的聲音(太久以前或服務已重新啟動)", req=m.get("req"))
+                else:
+                    gap = np.zeros(int(0.25 * SR), dtype=np.int16)
+                    pcm = np.concatenate([x for p in parts for x in (p, gap)][:-1]).astype(np.float32) / 32768.0
+                    await send(ws, type="clip", ok=True, wav=base64.b64encode(wav_bytes(pcm)).decode("ascii"),
+                               sec=round(len(pcm) / SR, 2), req=m.get("req"))
             elif m.get("type") == "shutdown":
                 log("收到關閉要求")
                 await send(ws, type="bye")

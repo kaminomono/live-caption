@@ -19,6 +19,7 @@ const LC_DEFAULTS = {
   vadThreshold: 0.5,
   agc: true,                 // 辨識用自動增益:小聲、忽大忽小時自動放大(只影響辨識,不影響聽到的音量)
   music: true,               // 唱歌 / 背景音樂蓋過人聲、VAD 判斷不到時,仍定期送辨識(結果較嚴格過濾)
+  sepMode: 'off',            // 人聲分離(v1.19.0):off 關閉 / auto 偵測到背景音樂時 / on 每句都分離
 
   // YouTube 影片字幕模式
   ccMode: true,              // 影片(非直播)有字幕時只翻譯字幕,不聽音訊;人工字幕優先,沒有才用自動字幕
@@ -36,6 +37,7 @@ const LC_DEFAULTS = {
   llamaExe: '',             // 內建啟動用的 llama-server.exe;空白 = 用「下載 / 更新」安裝的版本
   llamaModelDir: '',        // 模型資料夾(往下 3 層找 .gguf)
   llamaModelFile: '',       // 選用的模型(相對於模型資料夾的路徑)
+  llamaStepMmproj: '',      // 聲音模組(mmproj):載入在跑「斷句 / 校正用的模型」的 llama-server,聽音重新辨識用
   llamaStepFile: '',        // 斷句 / 校正用的模型(空白 = 跟翻譯相同;不同時另外啟動一個 llama-server,連接埠 +1)
   llamaNgl: '',             // GPU 層數;空白 = 自動(依顯示卡記憶體)
   llamaCtx: 4096,           // context 長度
@@ -56,6 +58,10 @@ const LC_DEFAULTS = {
   apiKeyOpenai: '', apiModelOpenai: '',
   apiKeyClaude: '', apiModelClaude: 'claude-haiku-5-5',
   apiKeyGemini: '', apiModelGemini: '',
+  // 聽音重新辨識(v1.19.0):校正模型覺得可能聽錯或符合規則時,把聲音交給會聽聲音的 AI 重新辨識
+  recheckMode: 'off',        // off / llama 本機(要能聽聲音的模型 + 聲音模組)/ gemini
+  recheckModel: '', recheckUrl: '',   // 本機:模型 / 位址(空白 = 跟斷句 / 校正相同;內建啟動時固定用「斷句 / 校正用的模型」)
+  recheckGeminiModel: '',    // Gemini 模型(空白 = 跟雲端 API 的 Gemini 模型相同)
   // 斷句與校正(v1.18.0):辨識結果 →(斷句)→(校正)→ 翻譯,每步可選不同的 AI 與模型
   segMode: 'off',            // off 依停頓切句 / rule 規則斷句(不用 AI)/ ai AI 斷句
   segWait: 1.5,              // 句子沒講完時,最多等下一段幾秒

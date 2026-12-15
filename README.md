@@ -1,4 +1,4 @@
-# 直播即時字幕（live-caption）v1.18.4
+# 直播即時字幕（live-caption）v1.19.0
 
 Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取瀏覽器分頁的聲音，交給本機的 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 即時轉成文字，再用 Google 翻譯、本機 llama-server、雲端 AI API 或 DeepL 翻譯成**雙語字幕**，顯示在網頁內懸浮框或獨立懸浮視窗，並在側邊面板保留整場紀錄。YouTube、ツイキャス（TwitCasting）、Twitch 或任何有聲音的分頁都能用；另外也能翻譯直播聊天室與影片留言。
 
@@ -51,7 +51,8 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 
 ## 安裝
 
-1. 下載本專案（`git clone` 或 GitHub 上的 Code → Download ZIP 後解壓縮）
+1. 到 [Releases](https://github.com/kaminomono/live-caption/releases) 下載最新版的 **Source code (zip)** 後解壓縮（或 `git clone`）
+   - 每個版本都有自己的 Release，新版有問題時也可以下載舊版本
 2. 執行 `server\安裝服務啟動器.bat`
    - 自動建立 Python 虛擬環境（`%LOCALAPPDATA%\FWhisperGUI\venv`），安裝 faster-whisper、OpenCC、websockets，有 NVIDIA 顯示卡時安裝 CUDA 12 cuBLAS / cuDNN
    - 把服務啟動器註冊到 Chrome / Edge / Brave（HKCU，不需系統管理員）
@@ -66,18 +67,26 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 
 ## 更新
 
-有新版本時，工具列選單上方會出現「⬆ 有新版本」提示（每 6 小時檢查一次 GitHub，可在設定頁「更新」關閉或立即檢查）。
+有新版本時，工具列選單上方會出現「⬆ 有新版本」提示（每 6 小時檢查一次 GitHub 上的**最新 Release**，可在設定頁「更新」關閉或立即檢查）。
 
 提示會列出從目前版本到最新版的更新內容與重要程度（重要／一般／可略過，來自 `changelog.json`）；不急著更新可以按「略過此版」，等更新的版本出來才會再提示。
 
 1. 按提示裡的「立即更新」，或直接雙擊資料夾裡的 **`更新.bat`**
-   - 用 `git clone` 下載的資料夾：自動執行 `git pull`
-   - 下載 ZIP 解壓縮的資料夾：自動下載最新 ZIP 覆蓋程式檔，保留 `server_config.json` 等個人設定
+   - 用 `git clone` 下載的資料夾：抓取最新的版本標籤後快轉到最新 Release
+   - 下載 ZIP 解壓縮的資料夾：自動下載最新 Release 的 ZIP 覆蓋程式檔，保留 `server_config.json` 等個人設定
    - 如果這次更新改了執行環境的安裝項目，會提示重新執行 `server\安裝服務啟動器.bat`
 2. 完成後按工具列選單的「重新載入擴充功能」，或到 `chrome://extensions` 按 ↻
 3. 重新整理已開啟的直播分頁
 
 設定、修正字典與服務啟動器都會保留（擴充功能 ID 固定，資料夾位置也沒變），不用重新安裝；字幕服務偵測到新版本會自動重新啟動。
+
+v1.19.0 起，新版本提示與 `更新.bat` 只看**已發布的 Release**，`main` 分支上還沒發布的修改不會被當成新版本（v1.18.4 以前的版本仍看 `main`，更新到 v1.19.0 後就改成看 Release）。
+
+### 發布新版本（開發者）
+
+1. 調高 `manifest.json` 的版本號，並在 `changelog.json` 最上面加上這一版的更新內容
+2. commit 並推到 GitHub
+3. 雙擊 `tools\發布新版本.bat`（需要 git 與已登入的 [GitHub CLI](https://cli.github.com/)）：檢查版本號與 changelog 後建立 `vX.Y.Z` 的 Release，說明自動列出上一個 Release 之後每一版的內容
 
 ## 使用
 
@@ -99,6 +108,8 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 - **自動適應辨識**：依說話音量自動放大偏小的聲音（氣音、ASMR 也抓得到），唱歌 / 背景音樂蓋過人聲時也會定時送辨識；只影響辨識，不改變你聽到的音量
 - **轉錄模型**：Whisper small～large-v3、large-v3-turbo，日文專用 kotoba-whisper-v2.0、Haas-JA；Cohere Transcribe 2 / Nano（CrispASR，GGUF 版），附辨識比較測試工具
 - **斷句與校正**：規則斷句（不用 AI）或 AI 斷句、AI 校正聽錯的字；斷句、校正、翻譯可各自選不同的 AI 與模型，同一個通用模型時自動合併成一次呼叫
+- **人聲分離**：歌回、背景音樂大聲時先去掉伴奏再辨識（自動偵測或每句都分離；Kim_Vocal_2 / onnxruntime）
+- **聽音重新辨識**：校正模型覺得可能聽錯、或語速異常 / 重複 / 唱歌段落時，把那段聲音交給能聽聲音的 AI（本機 Gemma 4 等 + mmproj，或 Gemini）重新辨識
 - **翻譯引擎**：Google 翻譯（免設定）、本機 AI（llama-server、Ollama、LM Studio 等 OpenAI 相容程式；HY-MT、Sakura、PLaMo 3、Qwen3 等提示詞預設）、雲端 AI API（OpenAI 相容 / Claude / Gemini）、DeepL API
 - **校正 + 翻譯**：LLM 一次完成 Whisper 錯字修正與翻譯
 - **修正字典與翻譯術語表**：替換 / 正規式 / 熱詞，固定人名與梗的譯法；內建約 50 個日文直播用語與約 100 個遊戲詞表
@@ -124,7 +135,8 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 ├─ yt-hook.js / yt-cc.js           YouTube 影片字幕模式
 ├─ chat-tr.js / chat-tr.css        聊天室 / 影片留言翻譯
 ├─ icons/                          圖示
-├─ 更新.bat                        一鍵更新到 GitHub 最新版本
+├─ 更新.bat                        一鍵更新到 GitHub 最新 Release
+├─ tools/                          發布新版本（release.py / 發布新版本.bat，開發者用）
 ├─ changelog.json                  每版更新內容與重要程度（新版本提示用）
 ├─ server/
 │  ├─ live_caption_server.py       轉錄服務（WebSocket）
@@ -164,6 +176,7 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 | [CrispASR](https://github.com/CrispStrobe/CrispASR) | Cohere Transcribe 2 執行環境（選用） | MIT |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 辨識比較測試下載 YouTube 片段（選用，使用者自行安裝） | Unlicense |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | 本機翻譯 llama-server（選用，設定頁可下載官方發行版或自行安裝） | MIT |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | 人聲分離推論（選用） | MIT |
 
 **模型**（首次使用時自動下載，或由使用者自行下載）：
 
@@ -172,6 +185,7 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 | [Whisper](https://github.com/openai/whisper)（faster-whisper 轉換版，含 large-v3-turbo） | MIT |
 | [kotoba-whisper-v2.0](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-faster) | MIT |
 | [Haas-ja-v1.0](https://huggingface.co/third-intelligence/Haas-ja-v1.0) | Apache-2.0 |
+| [Kim_Vocal_2](https://github.com/TRvlvr/model_repo)（Ultimate Vocal Remover 社群的 MDX-Net 人聲分離模型，人聲分離選用） | 依原作者釋出條件 |
 | [Cohere Transcribe 2 / Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)（GGUF 轉換版：[cstr/cohere-transcribe-2.0-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF)） | Apache-2.0 |
 | [Qwen3](https://huggingface.co/Qwen/Qwen3-8B) | Apache-2.0 |
 | [HY-MT1.5](https://huggingface.co/tencent/HY-MT1.5-7B)（騰訊） | [Tencent HY Community License](https://huggingface.co/tencent/HY-MT1.5-7B/blob/main/License.txt)（不適用於歐盟、英國、南韓） |

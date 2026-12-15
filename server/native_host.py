@@ -168,13 +168,17 @@ def llama_models(msg):
     if not d or not os.path.isdir(d):
         return dict(ok=False, error=f"找不到模型資料夾:{d}")
     base = d.rstrip("\\/").count(os.sep)
-    out = []
+    out, mm = [], []
     for root, dirs, files in os.walk(d):
         if root.count(os.sep) - base >= 3:
             dirs[:] = []
         for n in files:
             low = n.lower()
-            if not low.endswith(".gguf") or "mmproj" in low:
+            if not low.endswith(".gguf"):
+                continue
+            if "mmproj" in low:   # 聲音 / 圖片模組(聽音重新辨識用)另外列出
+                try: mm.append(dict(file=os.path.relpath(os.path.join(root, n), d), size=os.path.getsize(os.path.join(root, n))))
+                except OSError: pass
                 continue
             m = re.search(r"-(\d{5})-of-\d{5}\.gguf$", low)
             if m and m.group(1) != "00001":
@@ -189,7 +193,8 @@ def llama_models(msg):
                 size = 0
             out.append(dict(file=os.path.relpath(p, d), size=size))
     out.sort(key=lambda x: x["file"].lower())
-    return dict(ok=True, models=out)
+    mm.sort(key=lambda x: x["file"].lower())
+    return dict(ok=True, models=out, mmproj=mm)
 
 
 def llama_info():
@@ -276,6 +281,12 @@ def llama_builtin(msg):
     pid_f, log_f = llama_paths(msg)
     args = [exe, "-m", mp, "--host", "127.0.0.1", "--port", str(port_), "--jinja",
             "-c", str(int(msg.get("ctx") or 4096))]
+    mmproj = (msg.get("mmproj") or "").strip()
+    if mmproj:   # 聲音模組:能聽聲音的模型(Gemma 4 E4B 等)聽音重新辨識用
+        mpp = os.path.join(d, mmproj)
+        if not os.path.isfile(mpp):
+            return dict(ok=False, error=f"找不到聲音模組:{mpp}")
+        args += ["--mmproj", mpp]
     ngl = str(msg.get("ngl") or "").strip()
     if ngl:   # 空白 = 交給 llama-server 依顯示卡記憶體自動決定
         args += ["-ngl", ngl]
@@ -295,7 +306,7 @@ def llama_builtin(msg):
     except OSError:
         proc = subprocess.Popen(line, creationflags=NO_WINDOW | NEW_GROUP, **kw)
     with open(pid_f, "w", encoding="utf-8") as f:
-        json.dump(dict(pid=proc.pid, port=port_, cmd=line, model=model, at=time.time()), f, ensure_ascii=False)
+        json.dump(dict(pid=proc.pid, port=port_, cmd=line, model=model + ("|" + mmproj if mmproj else ""), at=time.time()), f, ensure_ascii=False)
     # 參數錯誤、模型格式不支援等會在幾秒內結束:把記錄檔最後幾行回報給使用者
     t0 = time.time()
     while time.time() - t0 < 4:
