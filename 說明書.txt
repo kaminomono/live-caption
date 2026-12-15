@@ -480,4 +480,6 @@
   及各轉錄 / 翻譯模型由安裝程式或使用者自行下載,依各自原授權使用。
   注意:Sakura-GalTransl 模型為 CC BY-NC-SA 4.0,禁止商業使用;HY-MT 為 Tencent HY Community License
   (不適用於歐盟、英國、南韓);PLaMo 3 Translate 為 PLaMo Community License。
+  人聲分離模型 Kim_Vocal_2 未標示授權(原作者與 Ultimate Vocal Remover 皆未宣告,UVR 的 MIT 只涵蓋其程式碼);
+  本專案不散布此模型,安裝時才從原作者公開的位置下載。onnxruntime 為 MIT。
   詳細清單見 README.md。

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # 人聲分離(v1.19.0):辨識前把背景音樂 / 伴奏去掉,只留人聲
-#   模型:UVR 的 MDX-Net「Kim_Vocal_2」(ONNX,約 66MB,授權依原作者釋出條件;不隨本專案散布,安裝時才下載),以 onnxruntime 執行(有 NVIDIA 顯示卡用 CUDA,否則用 CPU)
+#   模型:UVR 的 MDX-Net「Kim_Vocal_2」(ONNX,約 66MB,未標示授權:原作者與 UVR 皆未宣告;不隨本專案散布,安裝時才從原作者公開的 Release 下載),以 onnxruntime 執行(有 NVIDIA 顯示卡用 CUDA,否則用 CPU)
 #   參數(依 UVR model_data):n_fft 7680、hop 1024、dim_f 3072、dim_t 256、compensate 1.009,44.1kHz 立體聲
 #   字幕服務的聲音是 16kHz 單聲道:升到 44.1kHz、複製成兩聲道 → 分離 → 取平均降回 16kHz
 import os, json, time, threading

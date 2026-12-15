@@ -185,7 +185,7 @@ v1.19.0 起，新版本提示與 `更新.bat` 只看**已發布的 Release**，`
 | [Whisper](https://github.com/openai/whisper)（faster-whisper 轉換版，含 large-v3-turbo） | MIT |
 | [kotoba-whisper-v2.0](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-faster) | MIT |
 | [Haas-ja-v1.0](https://huggingface.co/third-intelligence/Haas-ja-v1.0) | Apache-2.0 |
-| [Kim_Vocal_2](https://github.com/TRvlvr/model_repo)（Ultimate Vocal Remover 社群的 MDX-Net 人聲分離模型，人聲分離選用） | 依原作者釋出條件 |
+| [Kim_Vocal_2](https://github.com/TRvlvr/model_repo)（Ultimate Vocal Remover 社群的 MDX-Net 人聲分離模型，人聲分離選用） | **未標示授權**（原作者與 UVR 皆未宣告；UVR 的 MIT 只涵蓋其程式碼）。本專案不散布此模型，安裝時才從原作者公開的 Release 下載 |
 | [Cohere Transcribe 2 / Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)（GGUF 轉換版：[cstr/cohere-transcribe-2.0-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF)） | Apache-2.0 |
 | [Qwen3](https://huggingface.co/Qwen/Qwen3-8B) | Apache-2.0 |
 | [HY-MT1.5](https://huggingface.co/tencent/HY-MT1.5-7B)（騰訊） | [Tencent HY Community License](https://huggingface.co/tencent/HY-MT1.5-7B/blob/main/License.txt)（不適用於歐盟、英國、南韓） |
