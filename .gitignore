@@ -31,3 +31,7 @@ dist/
 .DS_Store
 Thumbs.db
 desktop.ini
+server/history/
+server/llama3.pid
+server/llama3.log
+server/llama3.log.prev

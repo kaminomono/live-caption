@@ -66,9 +66,36 @@ async function reload() {
   showState(await chrome.runtime.sendMessage({ type: 'getState' }));
   entries = await chrome.runtime.sendMessage({ type: 'getHistory' }) || [];
   byStart();
+  const prev = $('prev');
   $('list').textContent = '';
+  $('list').appendChild(prev);
   for (const e of entries) $('list').appendChild(row(e));
+  await loadPrev();
   scroll();
+}
+
+// 上一場的紀錄(同一個網址,從存檔讀回):預設收合,點標題展開;不會匯出、不會寫進這一場的存檔
+let prevOpen = false;
+async function loadPrev() {
+  const p = await chrome.runtime.sendMessage({ type: 'getPrevHistory' });
+  const box = $('prev'), list = $('prevList');
+  list.textContent = '';
+  if (!p || !p.entries || !p.entries.length) { box.style.display = 'none'; return; }
+  box.style.display = '';
+  const d = p.meta && p.meta.startedAt ? new Date(p.meta.startedAt) : null;
+  const when = d ? `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}` : p.file;
+  let head = () => $('prevHead').textContent = `${prevOpen ? '▾' : '▸'} 上一場紀錄 ${when}(${p.entries.length} 句`
+    + (p.cut ? `,只顯示最後部分,前面還有 ${p.cut} 句在存檔裡` : '') + ')';
+  const head0 = head;
+  head = () => { head0(); const b = document.createElement('a'); b.id = 'prevSum'; b.textContent = ' 整理上一場';
+    b.style.cssText = 'color:#8ab4f8;margin-left:8px;cursor:pointer'; $('prevHead').appendChild(b); };
+  head();
+  for (const e of p.entries) { const d = row(e); d.dataset.id = 'p' + e.id; list.appendChild(d); }   // 編號跟這一場重複,改名避免更新到
+  list.style.display = prevOpen ? '' : 'none';
+  $('prevHead').onclick = e => {
+    if (e.target.id === 'prevSum') return openSum('prev');
+    prevOpen = !prevOpen; list.style.display = prevOpen ? '' : 'none'; head();
+  };
 }
 
 chrome.runtime.onMessage.addListener(m => {
@@ -84,7 +111,7 @@ chrome.runtime.onMessage.addListener(m => {
     if (i < 0) i = entries.length;
     entries.splice(i, 0, m.entry);
     const list = $('list');
-    list.insertBefore(row(m.entry), list.children[i] || null);
+    list.insertBefore(row(m.entry), list.children[i + 1] || null);   // 第一個子元素是「上一場紀錄」
   } else if (m.type === 'entry') {
     entries.push(m.entry);
     const keep = nearBottom();
@@ -115,6 +142,8 @@ chrome.runtime.onMessage.addListener(m => {
     $('pst').textContent = st;
     $('prest').textContent = text.slice(st.length);
     if (!text) $('ptr').textContent = '';
+  } else if (m.type === 'prev-history') {
+    if (!state || m.tabId === state.tabId) loadPrev();
   } else if (m.type === 'partial-tr') {
     if (m.id === pvId) $('ptr').textContent = m.text;
   }
@@ -138,6 +167,16 @@ $('txt').onclick = () => download(fname('txt'), entries.map(e =>
   `[${label(e)}] ${e.fix || e.text}${e.tr ? '\n           ' + e.tr : ''}`).join('\n'));
 $('clear').onclick = async () => { await chrome.runtime.sendMessage({ type: 'clearHistory' }); reload(); };
 $('stop').onclick = () => chrome.runtime.sendMessage({ type: 'stop' });
+// 新分頁 / 獨立小視窗(v1.20.0);開在分頁或小視窗時不再顯示這兩個按鈕
+const VIEW = new URLSearchParams(location.search).get('view');
+if (VIEW) { $('toTab').style.display = $('toWin').style.display = 'none'; document.title = '字幕歷史'; }
+// 整理頁(v1.20.0):開啟後要按「開始整理」才會執行
+const openSum = src => chrome.tabs.create({ url: chrome.runtime.getURL(`summary.html?tab=${state ? state.tabId : ''}&src=${src}`) });
+$('sum').onclick = () => openSum('cur');
+$('toTab').onclick = () => chrome.runtime.sendMessage({ type: 'openHistory', view: 'tab' });
+$('toWin').onclick = () => chrome.runtime.sendMessage({ type: 'openHistory', view: 'window' });
+// 存檔瀏覽頁(v1.21.0):帶入這個分頁目前存檔的網址
+$('archDir').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL(`archive.html?tab=${state ? state.tabId : ''}`) });
 $('showSrc').onchange = () => document.querySelectorAll('.src, .orig').forEach(s => s.style.display = $('showSrc').checked ? '' : 'none');
 
 reload();

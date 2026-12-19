@@ -13,6 +13,8 @@ const LC_DEFAULTS = {
   partial: true,             // 說話中先顯示暫定文字
   previewTranslate: 'auto',  // 暫定文字預覽翻譯:off / auto(Google、本機用原引擎,API、DeepL 改用 Google 免費)/ google
   haasKeywords: true,        // Haas-JA:把字典熱詞當自訂詞彙
+  haasMode: 'verbatim',      // Haas-JA v1.5:verbatim 逐字 / intended 去除贅詞(えーと、あの)與講錯重說
+  customModels: '',          // 自訂辨識模型(每行「whisper 名稱 repo」或「speech 名稱 模型名稱」,v1.22.0)
   context: false,            // 參考前一句(較連貫,但較易幻覺)
   silenceMs: 600,            // 停頓多久視為一句結束
   maxSec: 12,                // 單句最長秒數
@@ -80,6 +82,10 @@ const LC_DEFAULTS = {
   chatTr: false,             // 直播聊天室翻譯
   chatMode: 'auto',          // auto 全部自動翻譯 / button 每則旁邊加「譯」按鈕,點了才翻
   chatEngine: 'same',        // same 跟字幕相同 / google / llama / api / deepl
+  chatLlamaSrc: 'same',      // 聊天室用本機 AI 時的模型:same 跟翻譯相同 / step 跟斷句・校正相同 / custom 自訂(v1.22.0)
+  chatLlamaUrl: '',          // custom:本機 AI 位址;空白 = 跟翻譯相同
+  chatLlamaModel: '',        // custom:模型名稱
+  chatApiModel: '',          // 聊天室用雲端 API 時的模型;空白 = 跟翻譯相同
   chatRate: 2,               // 自動模式每秒最多翻幾則;積超過 30 則丟掉舊的
   commentTr: true,           // 影片留言區每則留言旁加「譯」按鈕        // 原文已是目標語言時不翻譯
 
@@ -96,6 +102,21 @@ const LC_DEFAULTS = {
   lines: 2,                  // 同時顯示幾句
   holdSec: 8,                // 每句停留秒數
   floatRect2: null,          // 分開模式「譯文」框位置
+  // 字幕存檔(v1.20.0):依網址分資料夾存成 JSONL(+ SRT),由服務啟動器寫入
+  archiveOn: true,
+  archiveDir: '',            // 空白 = server\history
+  archiveDays: 90,           // 保留天數(0 = 永久保留);開始字幕時清理
+  archiveSrt: true,          // 另外輸出 SRT
+  archiveLoad: true,         // 同一個網址再開字幕時,在歷史面板顯示上一場的紀錄
+  // 整理(v1.20.0):直播後依字幕做摘要 / 重點 / 時間軸 / 字典建議;只在按下時執行
+  sumAi: 'llama',            // llama 本機 / api 雲端
+  sumModel: '', sumUrl: '',  // 本機:模型 / 位址(空白 = 跟校正相同;內建啟動時用下面的 sumFile)
+  sumFile: '',               // 內建啟動:整理用的模型檔(空白 = 跟斷句 / 校正相同)
+  sumSeparate: false,        // 另外啟動一個 llama-server(連接埠 +2);不勾 = 暫時換掉斷句 / 校正用的(連接埠 +1)
+  sumApiModel: '',           // 雲端:整理用的模型(空白 = 跟翻譯的雲端 API 模型相同)
+  sumBoost: true,            // 內建啟動:整理時用較大的 context 重新載入(字幕進行中不會)
+  sumBoostCtx: 32768,
+  sumChunk: 0,               // 每段最多幾個字(0 = 自動:雲端 3 萬字,本機依 context 推算)
   // 字幕樣式
   layout: 'combined',        // combined 原文與譯文同一框 / split 各自一個懸浮框
   fontFamily: '',            // 空白 = 預設(Noto Sans TC / 微軟正黑體)

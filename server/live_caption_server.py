@@ -12,7 +12,7 @@ FW_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "
 MODEL_DIR = os.path.join(FW_DIR, "models")
 DICT_DIR = os.path.join(FW_DIR, "dicts")
 CONFIG_PATH = os.path.join(HERE, "server_config.json")
-SERVER_VERSION = "1.8.1"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
+SERVER_VERSION = "1.9.0"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
 SR = 16000
 
 DEFAULT_CONFIG = {
@@ -491,6 +491,7 @@ def dict_op(m):
 
 
 # 不在 faster-whisper 內建清單的模型:名稱 → Hugging Face repo(CTranslate2 格式)
+# v1.22.0 起擴充功能會在 start 送來 model_info(models.json 線上模型清單 / 使用者自訂),這裡是舊版擴充功能用的預設
 MODEL_REPOS = {
     "kotoba-whisper-v2.0": "kotoba-tech/kotoba-whisper-v2.0-faster",   # 日文特化,只輸出日文
 }
@@ -509,8 +510,12 @@ def list_models():
     return sorted(out)
 
 
-# ---------- Haas-JA(speech.cpp 的 HTTP 服務) ----------
-HAAS_MODEL = "haas-ja-v1.0"
+# ---------- Haas-JA 等 speech.cpp 模型(speech.cpp 的 HTTP 服務) ----------
+# v1.22.0:「haas-ja」改用 v1.5(需要 speech.cpp 0.20.0 以上;太舊時暫用 v1.0 並提示更新)
+#   擴充功能送來的 model_info 可指定其他 speech.cpp 模型(id)、需要的版本(min)與替代模型(fallback)
+HAAS_MODEL = "haas-ja-v1.5"
+HAAS_INFO = dict(kind="speech", id=HAAS_MODEL, min="0.20.0", fallback="haas-ja-v1.0", ja=True, modes=True, keywords=True)
+SPEECH_MIN = {"haas-ja-v1.0": "0.9.4"}
 
 
 def haas_binary():
@@ -523,6 +528,44 @@ def haas_binary():
     return None
 
 
+_SPEECH_VER = {}
+
+
+def speech_version():
+    """speech.cpp 的版本(例如 "0.20.0");沒有安裝回傳 None。依執行檔修改時間快取"""
+    exe = haas_binary()
+    if not exe:
+        return None
+    key = (exe, os.path.getmtime(exe))
+    if key not in _SPEECH_VER:
+        try:
+            out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=15,
+                                 creationflags=0x08000000 if os.name == "nt" else 0).stdout
+            m = re.search(r"speech\.cpp\s+(\d+(?:\.\d+)*)", out)
+            _SPEECH_VER[key] = m.group(1) if m else "0"
+        except Exception:
+            _SPEECH_VER[key] = "0"
+    return _SPEECH_VER[key]
+
+
+def ver_ge(a, b):
+    x = [int(v) for v in re.findall(r"\d+", str(a))]
+    y = [int(v) for v in re.findall(r"\d+", str(b))]
+    n = max(len(x), len(y))
+    return x + [0] * (n - len(x)) >= y + [0] * (n - len(y))
+
+
+def model_info(name, info=None):
+    """模型的種類與來源:擴充功能送來的 model_info 優先,沒有時用內建預設(舊版擴充功能)"""
+    if isinstance(info, dict) and info.get("kind") in ("whisper", "speech", "cohere"):
+        return dict(info)
+    if name == "haas-ja":
+        return dict(HAAS_INFO)
+    if asr_ext and name in asr_ext.COHERE:
+        return dict(kind="cohere")
+    return dict(kind="whisper", repo=MODEL_REPOS.get(name, ""), ja=name in JA_ONLY)
+
+
 def wav_bytes(audio):
     b = io.BytesIO()
     with wave.open(b, "wb") as w:
@@ -532,10 +575,11 @@ def wav_bytes(audio):
 
 
 class HaasBackend:
-    """speech serve haas-ja-v1.0;以 /v1/audio/transcriptions 辨識,單次逾時 15 秒,失敗自動重啟一次"""
+    """speech serve <模型>(預設 haas-ja-v1.5);以 /v1/audio/transcriptions 辨識,單次逾時 15 秒,失敗自動重啟一次"""
 
-    def __init__(self, notify, dev):
+    def __init__(self, notify, dev, mid=HAAS_MODEL, modes=False, label="Haas-JA"):
         self.notify, self.dev = notify, dev
+        self.mid, self.modes, self.label = mid, modes, label
         self.proc = None
         self.url = None
         self.start()
@@ -545,22 +589,22 @@ class HaasBackend:
         if not exe:
             raise RuntimeError("找不到 speech.cpp,請執行 server\\安裝服務啟動器.bat 並選擇安裝 Haas-JA")
         device = "cpu" if self.dev == "cpu" else "auto"
-        cmd = [exe, "serve", HAAS_MODEL, "--host", "127.0.0.1", "--port", "0", "--device", device,
+        cmd = [exe, "serve", self.mid, "--host", "127.0.0.1", "--port", "0", "--device", device,
                "--threads", str(infer_threads("cuda" if device == "auto" else "cpu"))]
         flags = 0
         if os.name == "nt":
             flags = 0x08000000 | (BELOW_NORMAL if CFG.get("low_priority", True) else 0)   # 無視窗 + 低優先序
-        log("啟動 Haas-JA:", " ".join(cmd[1:]))
+        log(f"啟動 {self.label}:", " ".join(cmd[1:]))
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      creationflags=flags, text=True, encoding="utf-8", errors="replace")
         t0 = time.time()
         last = ""
-        # 首次會自動下載模型(約 660MB),最多等 15 分鐘;重啟時模型已在本機,只等 wait 秒
+        # 首次會自動下載模型(約 700MB),最多等 15 分鐘;重啟時模型已在本機,只等 wait 秒
         while time.time() - t0 < wait:
             line = self.proc.stdout.readline()
             if not line:
                 if self.proc.poll() is not None:
-                    raise RuntimeError(f"Haas-JA 啟動失敗(結束碼 {self.proc.returncode}):{last}")
+                    raise RuntimeError(f"{self.label} 啟動失敗(結束碼 {self.proc.returncode}):{last}")
                 # 輸出已結束但行程還在:稍等再查,避免空轉吃光 CPU
                 time.sleep(0.2)
                 continue
@@ -573,8 +617,8 @@ class HaasBackend:
                 threading.Thread(target=self._drain, daemon=True).start()
                 return
             if re.search(r"%|fetch|download", line, re.I):
-                self.notify("Haas-JA:" + last[-80:])
-        raise RuntimeError("Haas-JA 啟動逾時")
+                self.notify(f"{self.label}:" + last[-80:])
+        raise RuntimeError(f"{self.label} 啟動逾時")
 
     def _drain(self):
         # 持續讀掉輸出,避免管線塞滿卡住 speech.exe
@@ -583,13 +627,15 @@ class HaasBackend:
         except Exception:
             pass
 
-    def _post(self, audio, hot):
+    def _post(self, audio, hot, mode=""):
         bd = "----lc" + uuid.uuid4().hex
         parts = []
         def field(k, v):
             parts.append(f'--{bd}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
         field("language", "ja")
         field("response_format", "json")
+        if self.modes and mode == "intended":
+            field("transcript_mode", "intended")      # Haas-ja-v1.5:去除贅詞(えーと、あの)與講錯重說
         for w in hot[:50]:
             field("keywords[]", w.replace("\n", " "))
         parts.append(f'--{bd}\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\n'
@@ -600,14 +646,14 @@ class HaasBackend:
         with urllib.request.urlopen(req, timeout=15) as r:
             return json.loads(r.read().decode("utf-8")).get("text", "")
 
-    def transcribe(self, audio, hot):
+    def transcribe(self, audio, hot, mode=""):
         try:
-            return self._post(audio, hot)
+            return self._post(audio, hot, mode)
         except Exception as e:
-            log(f"Haas-JA 辨識失敗({e}),重新啟動後再試一次")
+            log(f"{self.label} 辨識失敗({e}),重新啟動後再試一次")
             self.close()
             self.start(wait=90)
-            return self._post(audio, hot)
+            return self._post(audio, hot, mode)
 
     def close(self):
         if self.proc and self.proc.poll() is None:
@@ -617,7 +663,7 @@ class HaasBackend:
 
 # ---------- 模型管理(全部推論都在單一執行緒,多個連線自然排隊) ----------
 EXEC = ThreadPoolExecutor(max_workers=1)
-MODEL = {"name": None, "obj": None, "device": None, "ct": None, "kind": "whisper"}
+MODEL = {"name": None, "obj": None, "device": None, "ct": None, "kind": "whisper", "id": None}
 
 
 def pick_device(ct_override=None):
@@ -632,26 +678,48 @@ def pick_device(ct_override=None):
     return dev, ct
 
 
-def ensure_model(name):
+def ensure_model(name, repo=""):
     target = os.path.join(MODEL_DIR, name)
     flag = os.path.join(target, ".complete")
     if os.path.exists(flag):
         return target
     log(f"首次使用 {name},下載模型中(只需一次)...")
-    download_model(MODEL_REPOS.get(name, name), output_dir=target)
+    download_model(repo or MODEL_REPOS.get(name, name), output_dir=target)
     open(flag, "w").close()
     return target
 
 
-def load_model(name, notify, ct_override=None):
+def speech_pick(info, notify):
+    """要啟動的 speech.cpp 模型:版本不夠時改用 fallback(並提示更新),都不行就回報錯誤"""
+    if not haas_binary():
+        raise RuntimeError("找不到 speech.cpp,請執行 server\\安裝服務啟動器.bat 並選擇安裝 Haas-JA")
+    v = speech_version()
+    mid = info.get("id") or HAAS_MODEL
+    need = info.get("min") or SPEECH_MIN.get(mid, "0")
+    if ver_ge(v, need):
+        return mid, bool(info.get("modes"))
+    fb = info.get("fallback")
+    tip = f"speech.cpp {v} 太舊,{mid} 需要 {need} 以上:請到設定頁「辨識」按「更新 speech.cpp」"
+    if fb and ver_ge(v, SPEECH_MIN.get(fb, "0")):
+        log(tip + f";暫用 {fb}")
+        notify(tip + f";暫用 {fb}")
+        return fb, False
+    raise RuntimeError(tip)
+
+
+def load_model(name, notify, ct_override=None, info=None):
     # 在推論執行緒中呼叫
+    info = model_info(name, info)
     dev, ct = pick_device(ct_override)
-    if name == "haas-ja":
+    speech = info["kind"] == "speech"
+    mid = None
+    if speech:
         ct = "q8_0"
-    cohere = asr_ext and name in asr_ext.COHERE
+        mid, modes = speech_pick(info, notify)
+    cohere = info["kind"] == "cohere" and asr_ext and name in asr_ext.COHERE
     if cohere:
         ct = "q8_0"
-    if MODEL["name"] == name and MODEL["obj"] is not None and MODEL["ct"] == ct:
+    if MODEL["name"] == name and MODEL["obj"] is not None and MODEL["ct"] == ct and MODEL["id"] == mid:
         return
     old = MODEL["obj"]
     MODEL["obj"] = None
@@ -660,16 +728,19 @@ def load_model(name, notify, ct_override=None):
     if cohere:
         notify(f"啟動 {name} 辨識引擎...")
         cb = asr_ext.CohereBackend(name, notify, dev, infer_threads(dev), CFG.get("low_priority", True))
-        MODEL.update(name=name, obj=cb, device="gpu" if dev == "cuda" else dev, ct=ct, kind="ext")
+        MODEL.update(name=name, obj=cb, device="gpu" if dev == "cuda" else dev, ct=ct, kind="ext", id=None)
         log(f"模型就緒: {name} / {cb.url}")
         return
-    if name == "haas-ja":
-        notify("啟動 Haas-JA 日文辨識引擎(首次會下載模型約 660MB)...")
-        hb = HaasBackend(notify, dev)
-        MODEL.update(name=name, obj=hb, device="gpu" if dev == "cuda" else dev, ct=ct, kind="haas")
-        log(f"模型就緒: haas-ja / {hb.url}")
+    if info["kind"] == "cohere" and not cohere:
+        raise RuntimeError(f"{name} 需要先安裝 Cohere Transcribe 2(執行 server\\安裝服務啟動器.bat)")
+    if speech:
+        label = "Haas-JA" if mid.startswith("haas-ja") else mid
+        notify(f"啟動 {label} 辨識引擎({mid},首次會下載模型{info.get('size') or '數百 MB'})...")
+        hb = HaasBackend(notify, dev, mid, modes, label)
+        MODEL.update(name=name, obj=hb, device="gpu" if dev == "cuda" else dev, ct=ct, kind="haas", id=mid)
+        log(f"模型就緒: {name} / {mid} / {hb.url}")
         return
-    path = ensure_model(name)
+    path = ensure_model(name, info.get("repo") or "")
     notify(f"載入模型 {name} 到 {dev.upper()} ({ct})...")
     try:
         m = WhisperModel(path, device=dev, compute_type=ct, cpu_threads=infer_threads(dev))
@@ -683,7 +754,7 @@ def load_model(name, notify, ct_override=None):
         log(f"GPU 載入失敗({e}),改用 CPU int8")
         dev, ct = "cpu", "int8"
         m = WhisperModel(path, device=dev, compute_type=ct, cpu_threads=infer_threads(dev))
-    MODEL.update(name=name, obj=m, device=dev, ct=ct, kind="whisper")
+    MODEL.update(name=name, obj=m, device=dev, ct=ct, kind="whisper", id=None)
     log(f"模型就緒: {name} / {dev} / {ct}")
 
 
@@ -860,7 +931,7 @@ def transcribe(audio, sess, final, music=False):
     m = MODEL["obj"]
     rules, hot = sess.dict.get()
     if MODEL["kind"] == "haas":
-        text = m.transcribe(audio, hot if sess.haas_keywords else [])
+        text = m.transcribe(audio, hot if sess.haas_keywords else [], getattr(sess, "haas_mode", ""))
         if rules: text = apply_dict(text, rules)
         return text.strip(), "ja"
     if MODEL["kind"] == "ext":
@@ -990,6 +1061,8 @@ class Session:
         self.last_partial = 0.0
         self.la = LocalAgreement()
         self.haas_keywords = bool(opt.get("haas_keywords", True))
+        self.haas_mode = opt.get("haas_mode") or ""            # verbatim 逐字 / intended 去除贅詞(Haas-ja-v1.5)
+        self.model_info = opt.get("model_info") if isinstance(opt.get("model_info"), dict) else None
         # 自動適應:辨識用自動增益、唱歌 / 背景音樂時 VAD 判不到人聲也定期送辨識
         self.agc = bool(opt.get("agc", True))
         self.music = bool(opt.get("music", True))
@@ -1250,7 +1323,8 @@ async def handle(ws):
     peer = getattr(ws, "remote_address", None)
     await send(ws, type="hello", version=SERVER_VERSION, dicts=list_dicts(), models=list_models(),
                loaded=MODEL["name"], default_model=CFG["model"], cuda=CUDA_N > 0,
-               device=MODEL["device"], compute_type=MODEL["ct"], sep=sep_status())
+               device=MODEL["device"], compute_type=MODEL["ct"], sep=sep_status(), speech=speech_version(),
+               speech_id=MODEL["id"])
     sess = None
     task = None
     loop = asyncio.get_running_loop()
@@ -1279,19 +1353,20 @@ async def handle(ws):
                 sess = Session(ws, m)
                 SESSIONS.add(sess)
                 # 日文專用模型遇到非日文設定時,改用預設 Whisper
-                if sess.model in JA_ONLY and sess.language != "ja":
+                if model_info(sess.model, sess.model_info).get("ja") and sess.language != "ja":
                     fb = CFG["model"] if CFG["model"] not in JA_ONLY else "large-v3-turbo"
                     await send(ws, type="error", msg=f"{sess.model} 只支援日文,語言不是日文,改用 {fb}")
-                    sess.model = fb
+                    sess.model, sess.model_info = fb, None
                 log(f"開始: {peer} 模型={sess.model} 語言={sess.language or '自動'} 字典={m.get('dict') or '無'}")
-                if sess.model not in list_models() and sess.model != MODEL["name"]:
+                if (model_info(sess.model, sess.model_info)["kind"] == "whisper"
+                        and sess.model not in list_models() and sess.model != MODEL["name"]):
                     await send(ws, type="status", ready=False,
                                text=f"首次使用 {sess.model},下載模型中(只需一次,可能需數分鐘)...")
 
                 def notify(t):
                     asyncio.run_coroutine_threadsafe(send(ws, type="status", ready=False, text=t), loop)
                 try:
-                    await loop.run_in_executor(EXEC, load_model, sess.model, notify, sess.compute_type)
+                    await loop.run_in_executor(EXEC, load_model, sess.model, notify, sess.compute_type, sess.model_info)
                 except Exception as e:
                     await send(ws, type="error", msg=f"模型載入失敗: {e}")
                     continue

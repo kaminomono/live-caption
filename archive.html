@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>字幕存檔</title>
+<style>
+  body { margin: 0; font: 14px "Microsoft JhengHei", "Yu Gothic UI", sans-serif; background: #181818; color: #eee; }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px 20px 60px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .muted { color: #9e9e9e; font-size: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+  input[type=text], input[type=date], select { background: #262626; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 5px 6px; font-size: 13px; }
+  #q { flex: 1 1 360px; }
+  button { padding: 5px 10px; border: 0; border-radius: 4px; background: #424242; color: #fff; cursor: pointer; font-size: 12px; }
+  button:hover { background: #555; } button.main { background: #1565c0; font-weight: bold; font-size: 13px; }
+  button.danger:hover { background: #c62828; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 8px; }
+  th, td { text-align: left; padding: 6px; border-bottom: 1px solid #2a2a2a; vertical-align: top; }
+  th { color: #aaa; font-weight: normal; position: sticky; top: 0; background: #181818; }
+  td.when { white-space: nowrap; font-family: Consolas, monospace; font-size: 12px; color: #bbb; }
+  td.site { white-space: nowrap; } .site-youtube { color: #ef5350; } .site-twitch { color: #ab47bc; } .site-twitcasting { color: #42a5f5; } .site-other { color: #9e9e9e; }
+  td.title a { color: #ddd; text-decoration: none; } td.title a:hover { text-decoration: underline; }
+  td.title .sub { color: #888; font-size: 11px; }
+  td.act { white-space: nowrap; } td.act button { margin: 1px; }
+  .done { color: #81c784; font-size: 11px; }
+  .hits { margin: 4px 0 0 0; padding: 0; list-style: none; font-size: 12px; color: #ccc; }
+  .hits li { padding: 1px 0; } .hits .tm { color: #8ab4f8; font-family: Consolas, monospace; margin-right: 6px; }
+  mark { background: #5d4037; color: #fff; }
+  #msg { margin-top: 6px; }
+  .bad { color: #e57373; }
+</style></head>
+<body><main>
+  <h1>字幕存檔</h1>
+  <div class="muted" id="root">-</div>
+  <div class="row">
+    <input type="text" id="q" placeholder="關鍵字(標題、頻道、影片 ID…)或貼上網址;空白 = 最近的場次">
+    <select id="site">
+      <option value="">全部網站</option><option value="youtube">YouTube</option><option value="twitch">Twitch</option>
+      <option value="twitcasting">TwitCasting</option><option value="other">其他</option>
+    </select>
+    <input type="date" id="from" title="從這一天"> ~ <input type="date" id="to" title="到這一天">
+    <label><input type="checkbox" id="full"> 也搜尋字幕內容</label>
+    <button class="main" id="go">搜尋</button>
+    <button id="reset">清除條件</button>
+  </div>
+  <div class="muted">全形 / 半形、大小寫、平假名 / 片假名視為相同;多個關鍵字用空白分開,要全部符合。搜尋字幕內容時,關鍵字要出現在同一句(原文、校正或譯文)。</div>
+  <div id="msg" class="muted"></div>
+  <table id="tbl"><thead><tr><th>開始時間</th><th>網站</th><th>頻道 / 標題</th><th>句數</th><th></th></tr></thead><tbody></tbody></table>
+</main>
+<script src="archive.js"></script>
+</body></html>

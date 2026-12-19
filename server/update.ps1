@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Repo = 'kaminomono/live-caption'
 # ZIP 模式不覆蓋的檔案(使用者自己的設定與執行時產生的資料;多數不在 GitHub 上,列出來保險)
-$Keep = @('server_config.json', 'suggest.json', 'server.log', 'server.prev.log', 'llama.pid', 'llama.log', 'llama.log.prev', 'llama_get.json', 'llama2.pid', 'llama2.log', 'llama2.log.prev', 'com.livecaption.server.json')
+$Keep = @('server_config.json', 'suggest.json', 'server.log', 'server.prev.log', 'llama.pid', 'llama.log', 'llama.log.prev', 'llama_get.json', 'llama2.pid', 'llama2.log', 'llama2.log.prev', 'llama3.pid', 'llama3.log', 'llama3.log.prev', 'com.livecaption.server.json')
 
 function Get-Ver($dir) {
   try { (Get-Content -Raw -Encoding UTF8 (Join-Path $dir 'manifest.json') | ConvertFrom-Json).version } catch { '?' }

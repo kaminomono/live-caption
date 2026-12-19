@@ -114,7 +114,7 @@ function connect() {
     ws.send(JSON.stringify({
       type: 'start', model: settings.model, compute_type: settings.computeType, language: settings.language, dict: settings.dict,
       partial: settings.partial, context: settings.context, silence_ms: settings.silenceMs,
-      haas_keywords: settings.haasKeywords,
+      haas_keywords: settings.haasKeywords, haas_mode: settings.haasMode, model_info: settings.modelInfo || null,
       max_sec: settings.maxSec, vad_threshold: settings.vadThreshold,
       agc: settings.agc, music: settings.music, sep: settings.sepMode
     }));

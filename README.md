@@ -1,4 +1,4 @@
-# 直播即時字幕（live-caption）v1.19.1
+# 直播即時字幕（live-caption）v1.22.0
 
 Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取瀏覽器分頁的聲音，交給本機的 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 即時轉成文字，再用 Google 翻譯、本機 llama-server、雲端 AI API 或 DeepL 翻譯成**雙語字幕**，顯示在網頁內懸浮框或獨立懸浮視窗，並在側邊面板保留整場紀錄。YouTube、ツイキャス（TwitCasting）、Twitch 或任何有聲音的分頁都能用；另外也能翻譯直播聊天室與影片留言。
 
@@ -56,7 +56,7 @@ Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取�
 2. 執行 `server\安裝服務啟動器.bat`
    - 自動建立 Python 虛擬環境（`%LOCALAPPDATA%\FWhisperGUI\venv`），安裝 faster-whisper、OpenCC、websockets，有 NVIDIA 顯示卡時安裝 CUDA 12 cuBLAS / cuDNN
    - 把服務啟動器註冊到 Chrome / Edge / Brave（HKCU，不需系統管理員）
-   - 可選擇安裝 Haas-JA 日文辨識引擎（speech.cpp，模型約 660MB）
+   - 可選擇安裝 Haas-JA 日文辨識引擎（speech.cpp，v1.5 模型約 680MB；之後可在設定頁一鍵更新 speech.cpp）
    - 可選擇安裝 Cohere Transcribe 2 辨識引擎（CrispASR，2B 模型約 2.3GB）
 3. 開啟擴充功能頁：Chrome `chrome://extensions`／Edge `edge://extensions`／Brave `brave://extensions`
 4. 開啟右上角「開發人員模式」→「載入未封裝項目」→ 選擇本資料夾
@@ -88,6 +88,8 @@ v1.19.0 起，新版本提示與 `更新.bat` 只看**已發布的 Release**，`
 2. commit 並推到 GitHub
 3. 雙擊 `tools\發布新版本.bat`（需要 git 與已登入的 [GitHub CLI](https://cli.github.com/)）：檢查版本號與 changelog 後建立 `vX.Y.Z` 的 Release，說明自動列出上一個 Release 之後每一版的內容
 
+只更新辨識模型清單時不用發布新版本：改 `models.json`（`updated` 日期要比擴充功能內附的新）後推到 main，使用者的擴充功能下次檢查更新時就會讀到。
+
 ## 使用
 
 | 快捷鍵 | 功能 |
@@ -106,7 +108,7 @@ v1.19.0 起，新版本提示與 `更新.bat` 只看**已發布的 Release**，`
 - **字幕顯示**：網頁內懸浮框（可拖曳、縮放、原文 / 譯文分開兩框）或獨立懸浮視窗（Document Picture-in-Picture，可拖到瀏覽器外）；字型、顏色、描邊、背景可自訂
 - **YouTube 影片字幕模式**：影片有字幕時直接翻譯字幕軌，依影片時間同步顯示，不必跑 Whisper；自動字幕會重組成完整句子
 - **自動適應辨識**：依說話音量自動放大偏小的聲音（氣音、ASMR 也抓得到），唱歌 / 背景音樂蓋過人聲時也會定時送辨識；只影響辨識，不改變你聽到的音量
-- **轉錄模型**：Whisper small～large-v3、large-v3-turbo，日文專用 kotoba-whisper-v2.0、Haas-JA；Cohere Transcribe 2 / Nano（CrispASR，GGUF 版），附辨識比較測試工具
+- **轉錄模型**：Whisper small～large-v3、large-v3-turbo，日文專用 kotoba-whisper-v2.0、Haas-JA v1.5（可選去除贅詞；舊版 v1.0 仍可選）；Cohere Transcribe 2 / Nano（CrispASR，GGUF 版），附辨識比較測試工具；模型清單（models.json）會從 GitHub 讀最新版，模型出新版不必更新擴充功能，也能加清單以外的自訂模型
 - **斷句與校正**：規則斷句（不用 AI）或 AI 斷句、AI 校正聽錯的字；斷句、校正、翻譯可各自選不同的 AI 與模型，同一個通用模型時自動合併成一次呼叫
 - **人聲分離**：歌回、背景音樂大聲時先去掉伴奏再辨識（自動偵測或每句都分離；Kim_Vocal_2 / onnxruntime）
 - **聽音重新辨識**：校正模型覺得可能聽錯、或語速異常 / 重複 / 唱歌段落時，把那段聲音交給能聽聲音的 AI（本機 Gemma 4 等 + mmproj，或 Gemini）重新辨識
@@ -116,9 +118,12 @@ v1.19.0 起，新版本提示與 `更新.bat` 只看**已發布的 Release**，`
 - **簡轉繁後處理**：OpenCC s2twp 轉成繁體與台灣用語
 - **Google 用語鎖定**：送 Google 翻譯前先把直播 / 遊戲用語與你的術語表換成代號，翻完再換回指定譯法，避免照字面亂翻（例：赤スパ → 紅色 SC）
 - **誤聽建議**：字幕出現和字典詞很像的寫法時自動記錄，在設定頁一鍵加成替換規則
-- **聊天室 / 留言翻譯**：YouTube 直播聊天室與影片留言、TwitCasting 留言、Twitch 聊天室與回放留言；ｗｗｗ、草等笑聲會翻成「哈哈」；譯文保留會員貼圖 / 表情在句子裡的位置；YouTube 社群貼文也有「譯」按鈕
+- **聊天室 / 留言翻譯**：YouTube 直播聊天室與影片留言、TwitCasting 留言、Twitch 聊天室與回放留言；ｗｗｗ、草等笑聲會翻成「哈哈」；譯文保留會員貼圖 / 表情在句子裡的位置；YouTube 社群貼文也有「譯」按鈕；翻譯引擎與模型可跟字幕分開選（例：字幕用 PLaMo、聊天室用 Qwen）
 - **分頁音量控制**：每個分頁各自調整 0～600%，開不開字幕都能用；超過 100% 自動防爆音限幅，字幕辨識不受影響
-- **側邊歷史面板**：整場紀錄，點一句可複製，可匯出 SRT / TXT
+- **側邊歷史面板**：整場紀錄，點一句可複製，可匯出 SRT / TXT；也能開在新分頁或獨立小視窗
+- **字幕存檔**：每場字幕依網址分資料夾自動存成 JSONL + SRT（位置可自訂，預設保留 90 天）；同一個網址再開字幕時可看到上一場紀錄
+- **存檔瀏覽**：用關鍵字、網址、網站、日期或字幕內容搜尋以前的場次（全形 / 半形、平假名 / 片假名視為相同），直接整理、開啟 SRT 或刪除
+- **直播整理**：按下才執行的摘要、重點、時間軸；長直播自動分段再合併，標出可疑句、統一名詞寫法，並列出建議加入修正字典 / 翻譯術語表的內容（勾選後複製）
 - **自動啟動本地 AI**：需要時自動啟動 llama-server，閒置後自動關閉；「內建啟動」只要指定模型資料夾，可一鍵下載官方 llama-server（CUDA / Vulkan / CPU）；斷句 / 校正可另選通用模型，自動再啟動一個 llama-server
 
 ## 專案結構
@@ -128,7 +133,9 @@ v1.19.0 起，新版本提示與 `更新.bat` 只看**已發布的 Release**，`
 ├─ offscreen.html / offscreen.js   擷取分頁音訊並傳給服務
 ├─ pcm-worklet.js                  降頻為 16kHz 單聲道
 ├─ content.js / content.css        字幕懸浮框 / 獨立懸浮視窗
-├─ popup.* / sidepanel.*           工具列選單、歷史面板
+├─ popup.* / sidepanel.*           工具列選單、歷史面板（側邊面板 / 分頁 / 小視窗）
+├─ summary.html / summary.js       整理頁（摘要、重點、時間軸、字典建議）
+├─ archive.html / archive.js       存檔瀏覽頁（搜尋、整理、開啟、刪除）
 ├─ options.* / srv.js / dict-editor.js  設定頁、服務連線、修正字典編輯器
 ├─ defaults.js                     預設設定
 ├─ glossary-data.js                內建直播用語與常用短句
@@ -138,9 +145,11 @@ v1.19.0 起，新版本提示與 `更新.bat` 只看**已發布的 Release**，`
 ├─ 更新.bat                        一鍵更新到 GitHub 最新 Release
 ├─ tools/                          發布新版本（release.py / 發布新版本.bat，開發者用）
 ├─ changelog.json                  每版更新內容與重要程度（新版本提示用）
+├─ models.json                     辨識模型清單（擴充功能也會讀 GitHub main 上的最新版；模型出新版時只更新這裡）
 ├─ server/
 │  ├─ live_caption_server.py       轉錄服務（WebSocket）
 │  ├─ native_host.py / .bat        服務啟動器（由瀏覽器透過 Native Messaging 呼叫）
+│  ├─ archive.py                   字幕存檔（預設存在 server\history）
 │  ├─ setup_env.py                 環境檢查與套件安裝
 │  ├─ install_host.py              註冊啟動器
 │  ├─ update.ps1                   更新腳本（由 更新.bat 呼叫）
@@ -184,7 +193,7 @@ v1.19.0 起，新版本提示與 `更新.bat` 只看**已發布的 Release**，`
 |---|---|
 | [Whisper](https://github.com/openai/whisper)（faster-whisper 轉換版，含 large-v3-turbo） | MIT |
 | [kotoba-whisper-v2.0](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-faster) | MIT |
-| [Haas-ja-v1.0](https://huggingface.co/third-intelligence/Haas-ja-v1.0) | Apache-2.0 |
+| [Haas-ja-v1.5](https://huggingface.co/third-intelligence/Haas-ja-v1.5) / [Haas-ja-v1.0](https://huggingface.co/third-intelligence/Haas-ja-v1.0) | Apache-2.0 |
 | [Kim_Vocal_2](https://github.com/TRvlvr/model_repo)（Ultimate Vocal Remover 社群的 MDX-Net 人聲分離模型，人聲分離選用） | **未標示授權**（原作者與 UVR 皆未宣告；UVR 的 MIT 只涵蓋其程式碼）。本專案不散布此模型，安裝時才從原作者公開的 Release 下載 |
 | [Cohere Transcribe 2 / Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)（GGUF 轉換版：[cstr/cohere-transcribe-2.0-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF)） | Apache-2.0 |
 | [Qwen3](https://huggingface.co/Qwen/Qwen3-8B) | Apache-2.0 |

@@ -135,6 +135,9 @@ $('display').onchange = e => {
   chrome.storage.local.set(v === 'off' ? { overlay: false } : { overlay: true, displayMode: v });
 };
 $('panel').onclick = () => { chrome.sidePanel.open({ tabId: tab.id }).catch(() => chrome.sidePanel.open({ windowId: tab.windowId })); window.close(); };
+// 歷史面板也能開在新分頁或獨立小視窗(側邊面板在左或右由 Chrome 設定決定,擴充功能無法更改)
+$('panelTab').onclick = () => chrome.runtime.sendMessage({ type: 'openHistory', view: 'tab' }).then(() => window.close());
+$('panelWin').onclick = () => chrome.runtime.sendMessage({ type: 'openHistory', view: 'window' }).then(() => window.close());
 $('options').onclick = () => chrome.runtime.openOptionsPage();
 
 // ---------- 新版本提示 ----------

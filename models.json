@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "updated": "2026-12-19",
+  "about": "辨識模型清單(v1.22.0)。擴充功能會讀 GitHub main 分支的這個檔案,模型出新版時只要更新這裡,不必更新整個擴充功能。kind:whisper(faster-whisper,repo 空白 = 內建名稱)/ speech(speech.cpp 的模型名稱 id,min = 需要的 speech.cpp 版本,fallback = 版本太舊時暫用的模型)/ cohere(CrispASR GGUF)。ja = 只限日文;modes = 有「去除贅詞」模式;keywords = 支援自訂詞彙。",
+  "asr": [
+    { "name": "tiny", "kind": "whisper" },
+    { "name": "base", "kind": "whisper" },
+    { "name": "small", "kind": "whisper" },
+    { "name": "medium", "kind": "whisper" },
+    { "name": "large-v2", "kind": "whisper" },
+    { "name": "large-v3-turbo", "kind": "whisper" },
+    { "name": "large-v3", "kind": "whisper" },
+    { "name": "kotoba-whisper-v2.0", "kind": "whisper", "repo": "kotoba-tech/kotoba-whisper-v2.0-faster", "ja": true,
+      "note": "日文特化 Whisper,只限日文" },
+    { "name": "haas-ja", "kind": "speech", "id": "haas-ja-v1.5", "min": "0.20.0", "fallback": "haas-ja-v1.0",
+      "ja": true, "modes": true, "keywords": true, "size": "約 680MB",
+      "note": "Haas-JA v1.5 日文最快最準,只限日文,需另外安裝" },
+    { "name": "haas-ja-v1.0", "kind": "speech", "id": "haas-ja-v1.0", "min": "0.9.4",
+      "ja": true, "keywords": true, "size": "約 660MB",
+      "note": "Haas-JA 舊版 v1.0,只限日文,需另外安裝" },
+    { "name": "cohere2-gguf", "kind": "cohere", "note": "Cohere Transcribe 2,14 種語言,準確度高,需另外安裝" },
+    { "name": "cohere2-nano-gguf", "kind": "cohere", "note": "Cohere Transcribe 2 Nano,較輕較快,需另外安裝" }
+  ]
+}

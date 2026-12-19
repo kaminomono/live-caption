@@ -12,6 +12,16 @@ lcLoad = async () => {
     // 斷句 / 校正用本機 AI 時一律用「斷句 / 校正用的模型」(設定頁會藏起各自的模型、位址欄位)
     for (const k of ['seg', 'fix']) if (s[k + 'Ai'] === 'llama') { s[k + 'Model'] = ''; s[k + 'Url'] = ''; }
     s.recheckModel = ''; s.recheckUrl = '';   // 聽音重新辨識也用「斷句 / 校正用的模型」(要選聲音模組 mmproj)
+    if (s.sumAi === 'llama') {
+      s.sumModel = ''; s.sumUrl = '';   // 整理預設用「斷句 / 校正用的模型」
+      // 整理另外選了模型:暫時換掉斷句 / 校正用的 llama-server(連接埠 +1),或另外啟動一個(連接埠 +2)
+      const stepFile = s.llamaStepFile && s.llamaStepFile !== s.llamaModelFile ? s.llamaStepFile : s.llamaModelFile;
+      if (s.sumFile && s.sumFile !== stepFile) {
+        s.llamaSumSlot = s.sumSeparate ? 3 : 2;
+        s.llamaSumUrl = 'http://127.0.0.1:' + (llamaPort(s) + (s.sumSeparate ? 2 : 1));
+        s.llamaSumModel = lcLlamaModelName(s.sumFile);
+      }
+    }
     // 選了跟翻譯不同的模型:另外啟動一個 llama-server(連接埠 +1)
     if (s.llamaStepFile && s.llamaStepFile !== s.llamaModelFile) {
       s.llamaStepUrl = 'http://127.0.0.1:' + (llamaPort(s) + 1);
@@ -29,6 +39,7 @@ let ctxLines = [];   // llama 翻譯用的上下文 [{src, tr}]
 async function loadState() {
   const s = await chrome.storage.session.get('lcState');
   if (s.lcState) state = s.lcState;
+  if (state.arch) arch = state.arch;   // service worker 重新喚醒:繼續存這一場
 }
 async function setState(patch) {
   await ready;
@@ -80,7 +91,7 @@ async function offscreenHas(tabId) {
 
 // ---------- 字幕服務(Native Messaging 啟動器) ----------
 const NATIVE_HOST = 'com.livecaption.server';
-const SERVER_VERSION = '1.8.1';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
+const SERVER_VERSION = '1.9.0';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
 
 function nativeCmd(msg) {
   return new Promise(res => {
@@ -128,13 +139,15 @@ async function ensureServer(set) {
 // ---------- 本地 AI(llama-server)自動啟動 ----------
 // slot 1 = 翻譯用;slot 2 = 內建啟動的「斷句 / 校正用的模型」(連接埠 +1)
 // ready:檢查 / 啟動中的 Promise,完成後設回 null;launching:擴充功能剛啟動、還沒就緒(只有這段期間翻譯才改用 Google)
-const llamaSlots = { 1: { ready: null, launching: false }, 2: { ready: null, launching: false } };
-const slotOf = set => set.slot === 2 || (set.llamaStepUrl && set.llamaUrl === set.llamaStepUrl) ? 2 : 1;
+// slot 3 = 整理另外選的模型、設定「另外啟動」時(連接埠 +2;沒選另外啟動時暫時換掉 slot 2)
+const llamaSlots = { 1: { ready: null, launching: false }, 2: { ready: null, launching: false }, 3: { ready: null, launching: false } };
+const slotOf = set => set.slot === 3 ? 3 : set.slot === 2 || (set.llamaStepUrl && set.llamaUrl === set.llamaStepUrl) ? 2 : 1;
 // 聲音模組(mmproj,聽音重新辨識用):載入在跑「斷句 / 校正用的模型」的那個 llama-server
 // (選了不同模型 → slot 2;跟翻譯相同 → slot 1)
-const llamaMmproj = set => (set.llamaStepMmproj && (slotOf(set) === 2 || !set.llamaStepUrl)) ? set.llamaStepMmproj : '';
+const llamaMmproj = set => (!set.__sum && set.llamaStepMmproj && (slotOf(set) === 2 || !set.llamaStepUrl)) ? set.llamaStepMmproj : '';
 // llama.pid 記錄的模型(含聲音模組),跟目前設定不同就重開
-const llamaWant = set => set.llamaModelFile + (llamaMmproj(set) ? '|' + llamaMmproj(set) : '');
+// v1.20.0 起也記 context 大小(整理時會暫時用較大的 context 重開,下次開始字幕再換回來)
+const llamaWant = set => set.llamaModelFile + (llamaMmproj(set) ? '|' + llamaMmproj(set) : '') + '#ctx=' + (Number(set.llamaCtx) || 4096);
 // 斷句 / 校正用的 llama-server 的設定
 const stepLlama = set => ({ ...set, llamaUrl: set.llamaStepUrl, llamaModelFile: set.llamaStepFile, llamaModel: set.llamaStepModel, slot: 2 });
 const llamaBase = set => set.llamaUrl.replace(/\/+$/, '');
@@ -164,7 +177,8 @@ const llamaStartMsg = set => llamaMode(set) === 'builtin'
 
 function ensureLlama(set) {
   const slot = slotOf(set), S = llamaSlots[slot];
-  const who = slot === 2 ? '斷句 / 校正用的本地 AI ' : '本地 AI ', logf = slot === 2 ? 'llama2.log' : 'llama.log';
+  const who = set.__sum ? '整理用的本地 AI ' : slot === 2 ? '斷句 / 校正用的本地 AI ' : '本地 AI ',
+        logf = slot === 3 ? 'llama3.log' : slot === 2 ? 'llama2.log' : 'llama.log';
   if (S.ready) return S.ready;
   S.ready = (async () => {
     const builtin = llamaMode(set) === 'builtin';
@@ -282,6 +296,7 @@ chrome.alarms.onAlarm.addListener(async a => {
   const set = await lcLoad();
   nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) });
   nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) + 1, slot: 2 });   // 斷句 / 校正用的(沒有啟動過就不動作)
+  nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) + 2, slot: 3 });   // 整理另外啟動的
 });
 
 // 用 WebSocket 對服務送一個指令(關閉服務等)
@@ -312,8 +327,10 @@ async function start(tabId) {
   const set = await lcLoad();
   ctxLines = [];
   Object.assign(pv, { last: '', doneId: 0 }); pv.seq++;   // 新的工作階段,編號從 1 重新開始
+  if (arch) await archFlush(arch).catch(() => {});        // 上一場還沒存的部分先存起來
   await chrome.storage.session.set({ ['hist_' + tabId]: [] });
   await setState({ tabId, status: 'connecting', mode: 'audio', text: '連線字幕服務中…', startedAt: Date.now(), title: tab.title || '' });
+  archBegin(tabId, tab.url, tab.title || '', set);
   chrome.alarms.clear('llamaIdle');
   if (llamaWanted(set) || stepWanted(set)) ensureAllLlama(set);     // 不等待:字幕先開始,載入完成前依設定改用 Google 或稍候
   // YouTube 影片(非直播)有字幕:只翻譯字幕,不擷取音訊、不跑 Whisper
@@ -333,7 +350,9 @@ async function start(tabId) {
   await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] }).catch(() => {});
   await chrome.scripting.insertCSS({ target: { tabId }, files: ['content.css'] }).catch(() => {});
   await ensureOffscreen();
-  chrome.runtime.sendMessage({ target: 'offscreen', type: 'start', tabId, streamId, settings: set });
+  // 辨識模型的種類與來源(models.json 線上模型清單 / 自訂模型,v1.22.0)一起送給字幕服務
+  const modelInfo = await modelInfoOf(set.model).catch(() => null);
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'start', tabId, streamId, settings: { ...set, modelInfo } });
 }
 
 // ---------- YouTube 字幕模式 ----------
@@ -403,6 +422,7 @@ async function ccTranslate(m, tabId) {
 async function stop(reason) {
   runSeq++;
   segFlush();   // 等待斷句中的片段馬上處理,不要留到下次
+  if (arch) { const a = arch; setTimeout(() => archFlush(a).catch(() => {}), 3000); }   // 等最後幾句翻譯完再存(之後的更新仍會在 15 秒內補存)
   if (state.mode === 'cc' && state.tabId != null) chrome.tabs.sendMessage(state.tabId, { type: 'ccStop' }).catch(() => {});
   chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop' }).catch(() => {});
   await new Promise(r => setTimeout(r, 150));
@@ -652,7 +672,7 @@ async function llamaCall(p, set) {
     await S.ready;
   }
   const base = set.llamaUrl.replace(/\/+$/, '');
-  const body = { messages: p.messages, max_tokens: 300, stream: false, ...p.params,
+  const body = { messages: p.messages, max_tokens: p.maxTokens || 300, stream: false, ...p.params,
                  chat_template_kwargs: p.kwargs || { enable_thinking: false } };
   if (p.stop) body.stop = p.stop;
   if (p.json) body.response_format = { type: 'json_object', schema: p.schema || {
@@ -660,7 +680,8 @@ async function llamaCall(p, set) {
   if (set.llamaModel) body.model = set.llamaModel;
   const ctl = new AbortController();
   // 字幕要即時,15 秒沒回就放棄;聊天室不趕時間,且常排在字幕後面,放寬到 30 秒
-  const sec = set.__chat ? 30 : 15;
+  // 整理(v1.20.0)一次處理很長的內容,由呼叫端指定 p.timeout
+  const sec = p.timeout || (set.__chat ? 30 : 15);
   const to = setTimeout(() => ctl.abort(), sec * 1000);
   try {
     let r;
@@ -732,19 +753,19 @@ async function fetchJSON(url, opt, timeout = 15000) {
 async function openaiCall(p, set) {
   if (!set.apiKeyOpenai && !/127\.0\.0\.1|localhost/.test(set.apiBase)) throw new Error('尚未填寫 API Key');
   if (!set.apiModelOpenai) throw new Error('尚未選擇模型');
-  const body = { model: set.apiModelOpenai, messages: p.messages, temperature: p.params.temperature, max_tokens: 300 };
+  const body = { model: set.apiModelOpenai, messages: p.messages, temperature: p.params.temperature, max_tokens: p.maxTokens || 300 };
   if (p.json) body.response_format = { type: 'json_object' };
   const url = set.apiBase.replace(/\/+$/, '') + '/chat/completions';
   const headers = { 'Content-Type': 'application/json' };
   if (set.apiKeyOpenai) headers.Authorization = 'Bearer ' + set.apiKeyOpenai;
   for (let i = 0; i < 3; i++) {
     try {
-      const j = await fetchJSON(url, { method: 'POST', headers, body: JSON.stringify(body) });
+      const j = await fetchJSON(url, { method: 'POST', headers, body: JSON.stringify(body) }, (p.timeout || 15) * 1000);
       return (j.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
     } catch (e) {
       const b = (e.body || '').toLowerCase();
       if (e.status !== 400) throw e;
-      if (b.includes('max_tokens') && 'max_tokens' in body) { delete body.max_tokens; body.max_completion_tokens = 600; continue; }
+      if (b.includes('max_tokens') && 'max_tokens' in body) { delete body.max_tokens; body.max_completion_tokens = Math.max(600, p.maxTokens || 0); continue; }
       if (b.includes('temperature') && 'temperature' in body) { delete body.temperature; continue; }
       if (b.includes('response_format') && body.response_format) { delete body.response_format; continue; }
       throw e;
@@ -757,7 +778,7 @@ async function claudeCall(p, set) {
   if (!set.apiKeyClaude) throw new Error('尚未填寫 Claude API Key');
   const sys = p.messages.filter(m => m.role === 'system').map(m => m.content).join('\n');
   const body = {
-    model: set.apiModelClaude || 'claude-haiku-5-5', max_tokens: 400, temperature: p.params.temperature,
+    model: set.apiModelClaude || 'claude-haiku-5-5', max_tokens: p.maxTokens || 400, temperature: p.params.temperature,
     messages: p.messages.filter(m => m.role !== 'system')
   };
   if (sys) body.system = sys;
@@ -768,7 +789,7 @@ async function claudeCall(p, set) {
       'anthropic-dangerous-direct-browser-access': 'true'   // 擴充功能直接呼叫 API 必須帶這個標頭
     },
     body: JSON.stringify(body)
-  });
+  }, (p.timeout || 15) * 1000);
   return (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('').trim();
 }
 
@@ -782,7 +803,7 @@ async function geminiCall(p, set) {
   const sys = p.messages.filter(m => m.role === 'system').map(m => m.content).join('\n');
   const body = {
     contents: p.messages.filter(m => m.role !== 'system').map(m => ({ role: 'user', parts: geminiParts(m.content) })),
-    generationConfig: { temperature: p.params.temperature, maxOutputTokens: 400,
+    generationConfig: { temperature: p.params.temperature, maxOutputTokens: p.maxTokens || 400,
                         thinkingConfig: { thinkingBudget: 0 } }   // 關閉思考以降低延遲
   };
   if (sys) body.systemInstruction = { parts: [{ text: sys }] };
@@ -791,12 +812,13 @@ async function geminiCall(p, set) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const opt = () => ({ method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': set.apiKeyGemini }, body: JSON.stringify(body) });
   let j;
-  try { j = await fetchJSON(url, opt()); }
+  const ms = (p.timeout || 15) * 1000;
+  try { j = await fetchJSON(url, opt(), ms); }
   catch (e) {
     // 部分模型不接受 thinkingBudget 0(必須思考),拿掉後重試
     if (e.status !== 400 || !/thinking/i.test(e.body || '')) throw e;
     delete body.generationConfig.thinkingConfig;
-    j = await fetchJSON(url, opt());
+    j = await fetchJSON(url, opt(), ms);
   }
   return (j.candidates?.[0]?.content?.parts || []).map(x => x.text || '').join('').trim();
 }
@@ -919,8 +941,211 @@ function histUpdate(tabId, fn) {
     fn(h);
     if (h.length > HIST_MAX) h.splice(0, h.length - HIST_MAX);
     await chrome.storage.session.set({ [k]: h });
+    if (arch && arch.tabId === tabId) archSchedule();
   }).catch(() => {});
   return histLock;
+}
+
+// ---------- 整理(v1.20.0):直播後依字幕做摘要、重點、時間軸與字典建議 ----------
+// 由整理頁(summary.html)一步一步呼叫;只在使用者按下「開始整理」時執行,不會自動跑
+function sumSet(set) {
+  if (set.sumAi === 'api') {
+    // 雲端:整理可以另外選模型(空白 = 跟翻譯的雲端 API 模型相同)
+    const m = (set.sumApiModel || '').trim();
+    if (!m) return set;
+    const k = set.apiProvider === 'claude' ? 'apiModelClaude' : set.apiProvider === 'gemini' ? 'apiModelGemini' : 'apiModelOpenai';
+    return { ...set, [k]: m };
+  }
+  if (set.llamaSumUrl) return { ...set, llamaUrl: set.llamaSumUrl, llamaModel: set.llamaSumModel, slot: set.llamaSumSlot, __sum: true };
+  return stepSet(set, 'llama', set.sumModel, set.sumUrl);
+}
+// 整理用的 llama-server 啟動設定(另外選的模型不載入聲音模組)
+function sumBase(set) {
+  if (set.llamaSumUrl) return { ...set, llamaUrl: set.llamaSumUrl, llamaModelFile: set.sumFile, llamaModel: set.llamaSumModel, slot: set.llamaSumSlot, __sum: true };
+  const s = sumSet(set);
+  return s.llamaStepUrl && slotOf(s) === 2 ? stepLlama(set) : set;
+}
+const PURE_FILE = /plamo|hy-?mt|sakura/i;
+async function sumInfo() {
+  const set = await lcLoad();
+  const ai = set.sumAi === 'api' ? 'api' : 'llama', s = sumSet(set);
+  const own = ai === 'llama' && lcLlamaOwn(set);
+  const busy = state.status === 'running' || state.status === 'connecting';
+  const file = own ? (set.llamaSumUrl ? set.sumFile : s.llamaStepUrl && slotOf(s) === 2 ? set.llamaStepFile : set.llamaModelFile) : '';
+  // 另外選的模型要暫時換掉斷句 / 校正用的 llama-server:字幕進行中而且正在用它時不能換
+  const swapBlocked = !!(set.llamaSumUrl && set.llamaSumSlot === 2 && busy && stepWanted(set));
+  const pure = (!set.llamaSumUrl && pureStep(set, ai, s)) || (own && PURE_FILE.test(file));
+  // 加大 context:字幕停止中,或整理用的是另外啟動的 llama-server(不影響字幕)
+  const boost = own && set.sumBoost && (!busy || set.llamaSumSlot === 3) ? Math.max(4096, Number(set.sumBoostCtx) || 32768) : 0;
+  const ctx = ai === 'llama' && own ? (boost || Number(set.llamaCtx) || 4096) : 0;
+  // 一段最多幾個字:自訂 > 雲端 3 萬字 > 本機依 context 推算(日文約 1 字 1 token,留 2600 給指示與輸出)
+  const chunk = Number(set.sumChunk) > 0 ? Number(set.sumChunk)
+    : ai === 'api' ? 30000 : ctx ? Math.max(1200, Math.floor((ctx - 2600) * 0.8)) : 3000;
+  const label = ai === 'api' ? `雲端 API(${set.apiProvider === 'claude' ? s.apiModelClaude : set.apiProvider === 'gemini' ? s.apiModelGemini : s.apiModelOpenai})`
+    : own ? `本機 AI(${file}${ctx ? ',context ' + ctx : ''}${set.llamaSumUrl ? (set.llamaSumSlot === 3 ? ',另外啟動在連接埠 ' + llamaPort({ llamaUrl: set.llamaSumUrl })
+      : ',暫時換掉連接埠 ' + llamaPort({ llamaUrl: set.llamaSumUrl }) + ' 的模型') : ''})`
+    : `本機 AI(${s.llamaUrl}${s.llamaModel ? ',' + s.llamaModel : ''})`;
+  return { ok: true, ai, own, busy, pure, boost, ctx, chunk, label, swapBlocked, names: knownNames({ ...set, useGlossary: true }),
+           terms: (glossary.terms || []).map(t => t.src), targetLang: set.targetLang, language: set.language };
+}
+async function sumPrepare() {
+  const set = await lcLoad();
+  const info = await sumInfo();
+  if (info.pure) return { ok: false, error: '整理要用通用模型(Qwen、Gemma 等);目前選到的是純翻譯模型,請到設定頁「整理」換模型' };
+  if (info.swapBlocked) return { ok: false, error: '字幕進行中,斷句 / 校正正在用連接埠 ' + (llamaPort(set) + 1) + ' 的模型,不能換成整理用的模型;'
+    + '請停止字幕後再整理,或在設定頁「整理」勾選「另外啟動一個 llama-server」' };
+  if (info.ai !== 'llama' || !info.own || !set.llamaAutoStart) return { ok: true, info };
+  const base = sumBase(set);
+  const r = await ensureLlama(info.boost ? { ...base, llamaCtx: info.boost } : base);
+  if (state.status === 'idle' || state.status === 'error') scheduleLlamaIdle();   // 整理完一段時間沒用就關閉
+  return r.ok ? { ok: true, info } : r;
+}
+async function sumCall(p) {
+  const set = await lcLoad();
+  const ai = set.sumAi === 'api' ? 'api' : 'llama';
+  const out = await aiCall({ timeout: 300, ...p }, sumSet(set), ai);
+  return { ok: true, text: out };
+}
+
+// ---------- 歷史面板:新分頁 / 獨立小視窗(v1.20.0) ----------
+// 已經開著就切過去,不重複開;小視窗記住上次的位置與大小
+async function openHistory(view) {
+  const base = chrome.runtime.getURL('sidepanel.html');
+  const url = base + '?view=' + view;
+  const open = (await chrome.tabs.query({})).find(t => (t.url || '').startsWith(url));
+  if (open) {
+    await chrome.tabs.update(open.id, { active: true });
+    await chrome.windows.update(open.windowId, { focused: true });
+    return { ok: true };
+  }
+  if (view === 'window') {
+    const b = (await chrome.storage.local.get('histWinBounds')).histWinBounds || { width: 440, height: 760 };
+    const w = await chrome.windows.create({ url, type: 'popup', focused: true, ...b }).catch(() =>
+      chrome.windows.create({ url, type: 'popup', focused: true, width: 440, height: 760 }));   // 上次的位置已不在螢幕上
+  } else await chrome.tabs.create({ url });
+  return { ok: true };
+}
+chrome.windows.onBoundsChanged.addListener(async w => {
+  if (w.type !== 'popup') return;
+  const t = await chrome.tabs.query({ windowId: w.id });
+  if (!t.some(x => (x.url || '').startsWith(chrome.runtime.getURL('sidepanel.html?view=window')))) return;
+  chrome.storage.local.set({ histWinBounds: { left: w.left, top: w.top, width: w.width, height: w.height } });
+});
+
+// ---------- 字幕存檔(v1.20.0) ----------
+// 每場字幕依網址分資料夾存成 JSONL(+ SRT),由服務啟動器寫入;有新句子後 15 秒內存一次,停止時馬上存
+let arch = null;   // { tabId, rel, name, url, title, startedAt }
+let archTimer = null;
+const ARCH_SAVE_MS = 15000;
+
+// 網址 → 資料夾:YouTube 影片 ID、Twitch 頻道、TwitCasting 使用者 / 直播 ID;其他網站用「網域\路徑」
+function archKey(url) {
+  let u;
+  try { u = new URL(url); } catch { return ['其他', 'unknown']; }
+  const host = u.hostname.replace(/^www\.|^m\./, ''), p = u.pathname.split('/').filter(Boolean);
+  if (/(^|\.)youtube\.com$/.test(host) || host === 'youtu.be') {
+    const id = host === 'youtu.be' ? p[0] : u.searchParams.get('v') || (/^(live|shorts|embed)$/.test(p[0]) && p[1]);
+    if (id) return ['youtube', id];
+    return ['youtube', p.join('_') || 'home'];          // 例:/@頻道/live(還沒拿到影片 ID)
+  }
+  if (/(^|\.)twitch\.tv$/.test(host)) {
+    if (p[0] === 'videos' && p[1]) return ['twitch', 'videos_' + p[1]];
+    return ['twitch', p[0] || 'home'];
+  }
+  if (/(^|\.)twitcasting\.tv$/.test(host)) {
+    const i = p.indexOf('movie');
+    return i > 0 && p[i + 1] ? ['twitcasting', p[0], p[i + 1]] : ['twitcasting', p[0] || 'home'];
+  }
+  // 其他網站:網域\路徑(查詢參數一般去掉;常見的影片 ID 參數保留)
+  let name = p.join('_');
+  for (const k of ['v', 'id', 'vid', 'video', 'lv', 'live_id', 'movie']) {
+    const v = u.searchParams.get(k);
+    if (v) { name += (name ? '_' : '') + k + '-' + v; break; }
+  }
+  return ['其他', u.hostname, name || 'home'];
+}
+const archName = t => { const d = new Date(t), z = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`; };
+const srtTs = s => { const ms = Math.max(0, Math.round((s || 0) * 1000)), z = (n, w = 2) => String(n).padStart(w, '0');
+  return `${z(Math.floor(ms / 3600000))}:${z(Math.floor(ms % 3600000 / 60000))}:${z(Math.floor(ms % 60000 / 1000))},${z(ms % 1000, 3)}`; };
+
+// 開始字幕時:決定這一場的存檔位置、清理過期存檔、讀回同一個網址上一場的紀錄
+function archBegin(tabId, url, title, set) {
+  clearTimeout(archTimer);
+  chrome.storage.session.remove('histPrev_' + tabId);
+  if (!set.archiveOn) { arch = null; setState({ arch: null }); return; }
+  arch = { tabId, rel: archKey(url), name: archName(Date.now()), url, title, startedAt: Date.now(), since: Date.now(), channel: '' };
+  setState({ arch });
+  archChannel(arch);
+  const dir = (set.archiveDir || '').trim();
+  (async () => {
+    await nativeCmd({ cmd: 'arch_clean', dir, days: Number(set.archiveDays) || 0 });
+    if (!set.archiveLoad) return;
+    const r = await nativeCmd({ cmd: 'arch_load', dir, rel: arch.rel, exclude: arch.name });
+    if (r.ok && r.entries && r.entries.length) {
+      await chrome.storage.session.set({ ['histPrev_' + tabId]: { meta: r.meta || {}, entries: r.entries, file: r.file, cut: r.cut || 0 } });
+      broadcast({ type: 'prev-history', tabId });
+    }
+  })().catch(() => {});
+}
+// 頻道名稱(v1.21.0,存檔瀏覽頁搜尋用):YouTube 從頁面讀取;Twitch、TwitCasting 用網址裡的頻道;其他網站用網域
+async function archChannel(a) {
+  if (a.channel) return;
+  const k = a.rel;
+  if (k[0] === 'twitch' && !/^videos_/.test(k[1])) { a.channel = k[1]; return; }
+  if (k[0] === 'twitcasting') { a.channel = k[1]; return; }
+  if (k[0] === '其他') { a.channel = k[1]; return; }
+  // YouTube(和 Twitch 回放)要讀頁面;頁面還沒載入完成時,之後每次存檔前再試(最多 10 次)
+  if ((a.chTries = (a.chTries || 0) + 1) > 10) return;
+  const r = await chrome.scripting.executeScript({ target: { tabId: a.tabId }, func: () => {
+    const q = s => document.querySelector(s);
+    const el = q('ytd-watch-metadata ytd-channel-name a') || q('#owner #channel-name a') || q('ytd-video-owner-renderer #channel-name a')
+      || q('h1.tw-title');   // Twitch 回放頁的頻道名稱
+    return (el && el.textContent.trim()) || q('span[itemprop="author"] link[itemprop="name"]')?.getAttribute('content') || '';
+  } }).catch(() => null);
+  const ch = r && r[0] && r[0].result;
+  if (ch) a.channel = String(ch).slice(0, 100);
+}
+// 標題去掉通知數「(1) 」與「 - YouTube」等網站名稱
+const archTitle = t => String(t || '').replace(/^\(\d+\)\s*/, '').replace(/\s*[-|]\s*(YouTube|Twitch|TwitCasting|ツイキャス)\s*$/, '').trim();
+
+// 同一個分頁換到別的影片 / 頻道(YouTube 換頁不會重新載入):這一場先存起來,之後的字幕存到新網址的資料夾
+chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  if (!info.url && !info.title) return;
+  await ready;
+  if (!arch || arch.tabId !== tabId || (state.status !== 'running' && state.status !== 'connecting')) return;
+  if (info.title && !info.url) { arch.title = tab.title || arch.title; return; }
+  const rel = archKey(info.url);
+  if (rel.join('/') === arch.rel.join('/')) return;
+  const old = arch, now = Date.now();
+  old.until = now;
+  await archFlush(old).catch(() => {});
+  arch = { tabId, rel, name: archName(now), url: info.url, title: tab.title || '', startedAt: now, since: now, channel: '' };
+  await setState({ arch, title: tab.title || state.title });
+  archChannel(arch);
+});
+function archSchedule() {
+  if (!archTimer) archTimer = setTimeout(() => { archTimer = null; archFlush(); }, ARCH_SAVE_MS);
+}
+async function archFlush(a = arch) {
+  if (a === arch) { clearTimeout(archTimer); archTimer = null; }
+  if (!a) return;
+  const set = await lcLoad();
+  const k = 'hist_' + a.tabId;
+  // 同一個分頁換過網址時,每一場只存自己那段時間的句子(since ~ until)
+  const h = ((await chrome.storage.session.get(k))[k] || [])
+    .filter(e => !e.t || ((!a.since || e.t >= a.since) && (!a.until || e.t < a.until)))
+    .slice().sort((x, y) => (x.vt ? x.start - y.start : 0));
+  if (!h.length) return;
+  if (!a.channel) await archChannel(a);
+  const meta = { type: 'meta', url: a.url, title: archTitle(a.title || state.title), channel: a.channel || '',
+                 startedAt: a.startedAt, savedAt: Date.now(), mode: state.mode || '', version: chrome.runtime.getManifest().version };
+  const keep = ['id', 't', 'start', 'end', 'text', 'fix', 'tr', 'lang', 'err', 'note', 'sep', 'vt'];
+  const jsonl = [meta, ...h.map(e => Object.fromEntries(keep.filter(x => e[x] !== undefined && e[x] !== '' && e[x] !== null).map(x => [x, e[x]])))]
+    .map(o => JSON.stringify(o)).join('\n') + '\n';
+  const srt = set.archiveSrt ? h.map((e, i) => `${i + 1}\n${srtTs(e.start)} --> ${srtTs(e.end)}\n${e.fix || e.text}${e.tr ? '\n' + e.tr : ''}\n`).join('\n') : '';
+  const r = await nativeCmd({ cmd: 'arch_save', dir: (set.archiveDir || '').trim(), rel: a.rel, name: a.name, jsonl, srt });
+  if (!r.ok && !a.warned) { a.warned = true; broadcast({ type: 'notice', text: '字幕存檔失敗:' + r.error }); }
 }
 
 // ---------- 暫定文字預覽翻譯 ----------
@@ -1296,9 +1521,31 @@ function chatGuessLang(t) {
 function chatSet(set) {
   const engine = set.chatEngine === 'same' ? (set.translate ? set.engine : 'google') : set.chatEngine;
   // 聊天室每則是不同人講的:不帶字幕上下文;校正模式改成一般翻譯
-  return { ...set, engine, translate: true, __chat: true, llamaContext: 0, skipSameLang: true,
-           llamaPreset: set.llamaPreset === 'correct' ? 'generic' : set.llamaPreset,
-           apiPreset: set.apiPreset === 'correct' ? 'generic' : set.apiPreset };
+  const cs = { ...set, engine, translate: true, __chat: true, llamaContext: 0, skipSameLang: true,
+               llamaPreset: set.llamaPreset === 'correct' ? 'generic' : set.llamaPreset,
+               apiPreset: set.apiPreset === 'correct' ? 'generic' : set.apiPreset };
+  // 聊天室可另外選模型(v1.22.0)
+  if (engine === 'llama') Object.assign(cs, chatLlama(set));
+  if (engine === 'api' && (set.chatApiModel || '').trim()) {
+    const k = { openai: 'apiModelOpenai', claude: 'apiModelClaude', gemini: 'apiModelGemini' }[set.apiProvider] || 'apiModelOpenai';
+    cs[k] = set.chatApiModel.trim();
+  }
+  return cs;
+}
+// 聊天室用本機 AI 時的模型:same 跟翻譯相同 / step 跟斷句・校正相同(內建啟動另外選的模型 = 連接埠 +1)/ custom 自訂位址與模型
+// 模型跟翻譯不同時,提示詞依模型名稱選(PLaMo / HY-MT / Sakura 用各自的格式,其他用通用模型)
+function chatLlama(set) {
+  let o = null;
+  if (set.chatLlamaSrc === 'step') {
+    o = lcLlamaOwn(set) && set.llamaStepUrl ? stepLlama(set)
+      : { llamaUrl: (set.segUrl || '').trim() || set.llamaUrl, llamaModel: (set.segModel || '').trim() || set.llamaModel };
+  } else if (set.chatLlamaSrc === 'custom') {
+    o = { llamaUrl: (set.chatLlamaUrl || '').trim() || set.llamaUrl, llamaModel: (set.chatLlamaModel || '').trim() || set.llamaModel };
+  }
+  if (!o || (o.llamaUrl === set.llamaUrl && o.llamaModel === set.llamaModel)) return {};
+  const n = o.llamaModel || '';
+  const preset = /plamo/i.test(n) ? 'plamo' : /hy-?mt/i.test(n) ? 'hymt' : /sakura/i.test(n) ? 'sakura' : 'generic';
+  return { ...o, llamaPreset: preset };
 }
 
 // 聊天室笑聲:整則只有笑聲直接對照;句尾的 ｗ / 草 / 笑 先拆掉,翻譯前面的句子再補「哈哈」
@@ -1366,9 +1613,11 @@ async function chatTranslateCore(text, manual, fresh) {
     if (!manual) return { dropped: true };
     return { err: `Google 暫時限制請求,約 ${gtCooling()} 秒後恢復` };
   }
-  if (cs.engine === 'llama' && set.llamaAutoStart && Date.now() - chatLlamaAt > 60000) {
+  // 自動啟動:翻譯用的(slot 1)或斷句 / 校正用的(slot 2);自訂成其他位址時不啟動
+  const chatOwn = cs.slot === 2 || cs.llamaUrl === set.llamaUrl;
+  if (cs.engine === 'llama' && set.llamaAutoStart && chatOwn && Date.now() - chatLlamaAt > 60000) {
     chatLlamaAt = Date.now();
-    ensureLlama(set);
+    ensureLlama(cs.slot === 2 ? cs : set);
     scheduleLlamaIdle();   // 聊天室最後一次翻譯後閒置才關閉
   }
   // 同一引擎時讓字幕先翻(最多等 3 秒,避免字幕一直有暫定翻譯時聊天室完全停住)
@@ -1540,7 +1789,104 @@ async function checkUpdate(force = false) {
   }
 }
 chrome.alarms.get('updateCheck', a => { if (!a) chrome.alarms.create('updateCheck', { delayInMinutes: 1, periodInMinutes: 360 }); });
-chrome.alarms.onAlarm.addListener(a => { if (a.name === 'updateCheck') checkUpdate(); });
+chrome.alarms.onAlarm.addListener(a => {
+  if (a.name !== 'updateCheck') return;
+  checkUpdate();
+  lcLoad().then(s => { if (s.updateCheck) checkModels(); });   // 線上模型清單也一起檢查(只更新清單,不會下載模型)
+});
+
+// ---------- 辨識模型清單(v1.22.0) ----------
+// models.json:擴充功能內附一份;另外讀 GitHub main 分支上的版本,模型出新版時只要更新清單,不必更新整個擴充功能
+// 線上清單的 updated 日期比內附的新才採用;schema 比目前支援的新就不採用(要先更新擴充功能)
+// 使用者另外在設定頁「自訂辨識模型」加的模型接在清單後面(跟清單同名的略過)
+const MODEL_SCHEMA = 1;
+const MODEL_KINDS = ['whisper', 'speech', 'cohere'];
+const MODEL_NAME_RE = /^[\w][\w.\-]{0,63}$/;
+let bundledCat = null;
+async function bundledModels() {
+  if (!bundledCat) bundledCat = await (await fetch(chrome.runtime.getURL('models.json'))).json();
+  return bundledCat;
+}
+const catValid = c => !!c && Number(c.schema) <= MODEL_SCHEMA && Array.isArray(c.asr) && c.asr.length > 0 && /^\d{4}-\d\d-\d\d$/.test(c.updated || '');
+// 只留認得的欄位,名稱 / 來源格式不對的整筆略過
+function cleanModel(e) {
+  if (!e || !MODEL_NAME_RE.test(e.name || '') || !MODEL_KINDS.includes(e.kind)) return null;
+  const o = { name: e.name, kind: e.kind };
+  for (const k of ['id', 'repo', 'min', 'fallback', 'size', 'note']) if (typeof e[k] === 'string' && e[k].length < 200) o[k] = e[k];
+  for (const k of ['ja', 'modes', 'keywords']) if (e[k]) o[k] = true;
+  if (o.kind === 'speech' && !/^[\w.:\-]+$/.test(o.id || '')) return null;
+  if (o.repo && !/^[\w.\-]+\/[\w.\-]+$/.test(o.repo)) return null;
+  return o;
+}
+// 自訂模型:每行「類型 名稱 來源 [ja]」,# 開頭是註解
+//   whisper 名稱 Hugging Face repo(CTranslate2 格式)/ speech 名稱 speech.cpp 的模型名稱
+function parseCustomModels(text) {
+  const list = [], errors = [];
+  String(text || '').split(/\r?\n/).forEach((ln, i) => {
+    const t = ln.trim();
+    if (!t || t.startsWith('#')) return;
+    const [kind, name, src, ...flags] = t.split(/\s+/);
+    const k = (kind || '').toLowerCase(), f = flags.map(x => x.toLowerCase());
+    if (!['whisper', 'speech'].includes(k) || !name || !src) { errors.push(`第 ${i + 1} 行:格式是「whisper 名稱 repo」或「speech 名稱 模型名稱」`); return; }
+    const e = k === 'whisper' ? { name, kind: k, repo: src } : { name, kind: k, id: src };
+    const haas = k === 'speech' && /^haas-ja/i.test(src);
+    if (f.includes('ja') || haas) e.ja = true;
+    if (f.includes('keywords') || haas) e.keywords = true;
+    if (f.includes('modes') || (haas && /v1\.5/.test(src))) e.modes = true;
+    e.note = '自訂:' + src;
+    const c = cleanModel(e);
+    if (c) list.push({ ...c, custom: true });
+    else errors.push(`第 ${i + 1} 行:名稱或來源的格式不正確`);
+  });
+  return { list, errors };
+}
+async function modelCatalog() {
+  const set = await lcLoad();
+  const b = await bundledModels();
+  const { modelCat } = await chrome.storage.local.get('modelCat');
+  const remote = modelCat && catValid(modelCat.cat) && modelCat.cat.updated > b.updated ? modelCat.cat : null;
+  const base = remote || b;
+  const asr = base.asr.map(cleanModel).filter(Boolean);
+  const cu = parseCustomModels(set.customModels);
+  const names = new Set(asr.map(e => e.name));
+  for (const e of cu.list) {
+    if (names.has(e.name)) cu.errors.push(`${e.name}:跟清單裡的模型同名,已略過`);
+    else { asr.push(e); names.add(e.name); }
+  }
+  return { ok: true, asr, updated: base.updated, source: remote ? 'remote' : 'bundled', bundled: b.updated,
+           checkedAt: (modelCat && modelCat.checkedAt) || 0, errors: cu.errors };
+}
+async function checkModels() {
+  try {
+    const r = await fetch(UPDATE_RAW('main') + 'models.json', { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const c = await r.json();
+    if (Number(c.schema) > MODEL_SCHEMA) return { ok: false, error: '線上模型清單需要較新版的擴充功能,請先更新擴充功能' };
+    if (!catValid(c)) throw new Error('清單格式不正確');
+    const before = await modelCatalog();
+    await chrome.storage.local.set({ modelCat: { cat: c, checkedAt: Date.now() } });
+    const after = await modelCatalog();
+    // 跟檢查前比較,列出有變動的模型
+    const src = e => e.id || e.repo || e.kind;
+    const old = new Map(before.asr.map(e => [e.name, e]));
+    const changes = [];
+    for (const e of after.asr) {
+      const o = old.get(e.name);
+      if (!o) changes.push(`新增 ${e.name}`);
+      else if (src(o) !== src(e) || (o.min || '') !== (e.min || '')) changes.push(`${e.name}:${src(o)} → ${src(e)}`);
+    }
+    for (const n of old.keys()) if (!after.asr.some(e => e.name === n)) changes.push(`移除 ${n}`);
+    return { ...after, changes };
+  } catch (e) {
+    return { ok: false, error: '無法讀取線上模型清單:' + e.message };
+  }
+}
+async function modelInfoOf(name) {
+  const e = (await modelCatalog()).asr.find(x => x.name === name);
+  if (!e) return null;
+  const { note, custom, ...info } = e;
+  return info;
+}
 
 // ---------- 訊息 ----------
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
@@ -1628,6 +1974,42 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     });
     return true;
   }
+  if (m.type === 'sumInfo') { sumInfo().then(reply, e => reply({ ok: false, error: e.message })); return true; }
+  if (m.type === 'sumPrepare') { sumPrepare().then(reply, e => reply({ ok: false, error: e.message })); return true; }
+  if (m.type === 'sumCall') { sumCall(m.p).then(reply, e => reply({ ok: false, error: e.message })); return true; }
+  if (m.type === 'sumSave') {
+    lcLoad().then(set => nativeCmd({ cmd: 'arch_extra', dir: (set.archiveDir || '').trim(), rel: m.rel, name: m.name, ext: '.summary.json', text: m.text }))
+      .then(reply);
+    return true;
+  }
+  if (m.type === 'archKey') { reply({ rel: archKey(m.url || ''), cur: arch && arch.tabId === m.tabId ? arch : null }); return false; }
+  if (m.type === 'openHistory') { openHistory(m.view).then(reply, e => reply({ ok: false, error: e.message })); return true; }
+  if (m.type === 'getPrevHistory') {
+    ready.then(() => {
+      const tabId = m.tabId ?? state.tabId;
+      chrome.storage.session.get('histPrev_' + tabId).then(r => reply(r['histPrev_' + tabId] || null));
+    });
+    return true;
+  }
+  if (m.type === 'archOpen') {
+    lcLoad().then(set => nativeCmd({ cmd: 'arch_open', dir: (set.archiveDir || '').trim(), rel: m.current && arch ? arch.rel : [] })).then(reply);
+    return true;
+  }
+  if (m.type === 'arch') {
+    // 存檔瀏覽頁 / 整理頁(v1.21.0):搜尋、讀取、刪除、開啟檔案;網址先換算成資料夾再搜尋
+    const ok = ['arch_search', 'arch_read', 'arch_delete', 'arch_open_file', 'arch_open'];
+    if (!ok.includes(m.cmd)) { reply({ ok: false, error: '不支援的指令' }); return false; }
+    lcLoad().then(set => {
+      const a = { ...(m.args || {}) };
+      if (m.cmd === 'arch_search' && a.url) { a.rel = archKey(a.url); delete a.url; }
+      return nativeCmd({ cmd: m.cmd, dir: (set.archiveDir || '').trim(), ...a });
+    }).then(reply);
+    return true;
+  }
+  if (m.type === 'archInfo') {
+    lcLoad().then(set => nativeCmd({ cmd: 'arch_info', dir: (m.dir ?? set.archiveDir ?? '').trim() })).then(reply);
+    return true;
+  }
   if (m.type === 'clearHistory') {
     chrome.storage.session.set({ ['hist_' + (m.tabId ?? state.tabId)]: [] }).then(() => reply({ ok: true }));
     return true;
@@ -1682,11 +2064,14 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     lcLoad().then(async set => {
       const r = await nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) });
       const r2 = await nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) + 1, slot: 2 });
+      await nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) + 2, slot: 3 });   // 整理另外啟動的
       if (r.ok && r2.ok && r2.killed && r2.killed.length) r.text = (r.killed && r.killed.length ? '已關閉本地 AI(含斷句 / 校正用的)' : '已關閉斷句 / 校正用的本地 AI');
       return r;
     }).then(reply); return true;
   }
   if (m.type === 'nativeCmd') { nativeCmd(m.msg).then(reply); return true; }
+  if (m.type === 'modelCat') { modelCatalog().then(reply, e => reply({ ok: false, error: e.message })); return true; }
+  if (m.type === 'modelCheck') { checkModels().then(reply); return true; }
   if (m.type === 'openPanel') {
     chrome.sidePanel.open({ tabId: m.tabId }).then(() => reply({ ok: true }), e => reply({ ok: false, error: e.message }));
     return true;
@@ -1710,5 +2095,6 @@ chrome.commands.onCommand.addListener(async (cmd, tab) => {
 chrome.tabs.onRemoved.addListener(async id => {
   await ready;
   if (id === state.tabId && state.status !== 'idle') stop('分頁已關閉');
-  chrome.storage.session.remove('hist_' + id);
+  if (arch && arch.tabId === id) await archFlush().catch(() => {});   // 關閉分頁前先存檔
+  chrome.storage.session.remove(['hist_' + id, 'histPrev_' + id]);
 });

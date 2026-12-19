@@ -2,14 +2,16 @@
 # 檢查 / 安裝 / 修復字幕服務的執行環境(與 FWhisperGUI 共用 %LOCALAPPDATA%\FWhisperGUI\venv)
 # 安裝內容與 FWhisperGUI「安裝 / 修復環境」相同,另加 websockets
 # 用法:由 安裝服務啟動器.bat 以 venv 的 python 執行;加 --repair 會強制重新安裝全部套件
-import os, sys, shutil, subprocess, importlib.metadata as md, json, hashlib, zipfile, tempfile, urllib.request
+import os, sys, time, shutil, subprocess, importlib.metadata as md, json, hashlib, zipfile, tempfile, urllib.request
 
 REPAIR = "--repair" in sys.argv
 HAAS = "--haas" in sys.argv          # 另外安裝 Haas-JA(speech.cpp + 模型)
 APP = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "FWhisperGUI")
 SPEECH_DIR = os.path.join(APP, "speech.cpp")
 SPEECH_REPO = "nyosegawa/speech.cpp"
-SPEECH_FALLBACK = "v0.11.2"          # Haas-JA 需要 0.9.4 以上
+SPEECH_FALLBACK = "v0.20.0"          # Haas-JA v1.5 需要 0.20.0 以上(v1.0 需要 0.9.4 以上)
+# 要預先下載的 speech.cpp 模型:--pull 名稱,名稱(設定頁「更新 speech.cpp」會帶目前選的模型;預設 haas-ja-v1.5)
+PULL = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--pull=")), "haas-ja-v1.5")
 PIP = [sys.executable, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check"]
 
 
@@ -175,15 +177,27 @@ def install_haas():
                 print("   ✗ 檔案雜湊不符,已取消安裝"); return 1
             out = os.path.join(tmp, "unpacked")
             zipfile.ZipFile(zp).extractall(out)
+            stop_speech()
             if os.path.exists(SPEECH_DIR):
                 shutil.rmtree(SPEECH_DIR, ignore_errors=True)
             shutil.move(out, SPEECH_DIR)
         print(f"   ✓ 已安裝 speech.cpp {ver} 到 {SPEECH_DIR}")
-    print("   下載 Haas-JA 模型(約 660MB,已下載會略過)...")
-    if subprocess.call([exe, "pull", "haas-ja-v1.0"]) != 0:
-        print("   ✗ 模型下載失敗,可稍後重新執行;第一次使用時也會自動下載"); return 1
-    print("   ✓ Haas-JA 安裝完成:設定頁 → 模型選「haas-ja」")
+    for name in [n.strip() for n in PULL.split(",") if n.strip()]:
+        print(f"   下載 {name} 模型(約 700MB,已下載會略過)...")
+        if subprocess.call([exe, "pull", name]) != 0:
+            print("   ✗ 模型下載失敗,可稍後重新執行;第一次使用時也會自動下載"); return 1
+    print("   ✓ Haas-JA 安裝完成:設定頁 → 模型選「haas-ja」(v1.5)或「haas-ja-v1.0」(舊版)")
     return 0
+
+
+def stop_speech():
+    """更新前結束正在執行的 speech.exe(只結束本程式安裝的那一份;字幕服務下次辨識時會自動重新啟動)"""
+    if os.name != "nt":
+        return
+    exe = os.path.join(SPEECH_DIR, "speech.exe").replace("'", "''")
+    ps = f"Get-Process speech -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq '{exe}' }} | Stop-Process -Force"
+    subprocess.call(["powershell", "-NoProfile", "-Command", ps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1)
 
 
 if __name__ == "__main__":

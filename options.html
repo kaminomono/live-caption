@@ -93,10 +93,26 @@
 <h2>轉錄</h2>
 <div class="row"><label>模型</label><select id="model"></select></div>
 <div class="row" id="haasRow"><label>Haas 自訂詞彙</label><input type="checkbox" id="haasKeywords"><span class="hint" style="margin:0">把修正字典的熱詞交給 Haas-JA 優先辨識(人名、梗)</span></div>
-<div class="hint">日文直播推薦:<b>haas-ja</b>(最快最準,需在安裝檔選擇安裝 Haas-JA)或 <b>kotoba-whisper-v2.0</b>(日文特化,免另外安裝);
-  兩者都只限日文,語言不是日文時自動改用 large-v3-turbo。<br>
+<div class="row" id="haasModeRow"><label>Haas 輸出方式</label><select id="haasMode">
+  <option value="verbatim">逐字(預設)</option>
+  <option value="intended">去除贅詞(えーと、あの、講錯重說)</option>
+</select><span class="hint" style="margin:0">去除贅詞比較好讀,但會改寫原話,準確度略低(v1.5 才有)</span></div>
+<div class="row" id="speechRow"><label>speech.cpp</label><span class="msg" id="speechState">檢查中…</span>
+  <button id="speechUpd" class="gray">安裝 / 更新 speech.cpp</button></div>
+<div class="hint">日文直播推薦:<b>haas-ja</b>(Haas-JA v1.5,最快最準,需在安裝檔選擇安裝 Haas-JA)或 <b>kotoba-whisper-v2.0</b>(日文特化,免另外安裝);
+  兩者都只限日文,語言不是日文時自動改用 large-v3-turbo。haas-ja 需要 speech.cpp 0.20.0 以上,版本太舊時暫用 v1.0 並在上方提示更新;
+  <b>haas-ja-v1.0</b> 是舊版,1.5 有問題時可以切回。<br>
   <b>cohere2-gguf</b>(Cohere Transcribe 2,14 種語言,人名、名詞較準,沒人聲時不容易亂出字;需在安裝檔選擇安裝)
   或較輕的 <b>cohere2-nano-gguf</b>(第一次選用時下載)。可用 server\辨識比較測試.bat 跟目前的模型比較。</div>
+<div class="row"><label>模型清單</label><span class="msg" id="catState"></span><button id="catCheck" class="gray">檢查模型更新</button></div>
+<div class="hint" id="catMsg" style="white-space:normal">模型清單會跟著「檢查更新」自動從 GitHub 讀最新版;模型出新版時只會更新清單,不必更新擴充功能。
+  模型本身在第一次使用時下載(Haas-JA 換新版時要先按上方「更新 speech.cpp」)。</div>
+<div class="row"><label>自訂辨識模型</label><textarea id="customModels" style="height:60px" spellcheck="false"
+  placeholder="whisper my-ja-whisper someone/whisper-ja-ct2&#10;speech haas-dialogue haas-ja-v1.0-dialogue"></textarea></div>
+<div class="hint" id="customMsg" style="white-space:normal">清單以外的模型,一行一個,加好後在上方「模型」選:
+  <b>whisper 名稱 Hugging Face repo</b>(CTranslate2 / faster-whisper 格式,第一次使用時下載)、
+  <b>speech 名稱 speech.cpp 模型名稱</b>(speech.cpp 支援的辨識模型,可加 <code>:q4_k</code> 這類權重類型)。
+  只限日文的模型在行尾加 <b>ja</b>(haas-ja 開頭的自動判斷)。# 開頭是註解。</div>
 <div class="row"><label>運算精度</label><select id="computeType">
   <option value="auto">自動(GPU float16 / CPU int8)</option>
   <option value="float16">float16(GPU,最準)</option>
@@ -322,6 +338,37 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
 <div class="row"><label>測試翻譯</label><input type="text" id="testText" value="今日も配信に来てくれてありがとう！"><button id="test">測試</button></div>
 <div class="row"><label></label><span id="testMsg" class="msg"></span></div>
 
+<h2>字幕存檔</h2>
+<div class="row"><label>自動存檔</label><input type="checkbox" id="archiveOn"><span class="hint" style="margin:0">每場字幕依網址分資料夾存成 JSONL(需要服務啟動器)</span></div>
+<div class="row"><label>存檔資料夾</label><input type="text" id="archiveDir" placeholder="空白 = server\history"><button class="gray" id="archOpen">開啟資料夾</button><button class="gray" id="archBrowse">存檔瀏覽</button></div>
+<div class="row"><label></label><span id="archMsg" class="msg"></span></div>
+<div class="row"><label>保留天數</label><input type="number" id="archiveDays" min="0" max="3650" step="1" style="width:80px"><span class="hint" style="margin:0">0 = 永久保留;開始字幕時刪除過期的存檔</span></div>
+<div class="row"><label>另外輸出 SRT</label><input type="checkbox" id="archiveSrt"></div>
+<div class="row"><label>讀回上一場</label><input type="checkbox" id="archiveLoad"><span class="hint" style="margin:0">同一個網址再開字幕時,歷史面板上方顯示上一場的紀錄</span></div>
+<div class="hint">資料夾:youtube\影片ID、twitch\頻道、twitcasting\使用者\直播ID;其他網站用 其他\網域\路徑(查詢參數去掉,常見的影片 ID 參數保留)。
+檔名是開始時間,例如 2026-12-17_200000.jsonl;有新句子後約 15 秒內存一次,停止或關閉分頁時馬上存。
+歷史面板本身仍在關閉分頁、關閉瀏覽器時清空,存檔不受影響。</div>
+
+<h2>整理(直播後摘要)</h2>
+<div class="hint">在歷史面板按「整理」開啟整理頁,按「開始整理」才會執行:摘要、重點、時間軸,並列出建議加入修正字典 / 翻譯術語表的內容(可勾選後複製)。</div>
+<div class="row"><label>整理用的 AI</label><select id="sumAi">
+  <option value="llama">本機 AI</option>
+  <option value="api">雲端 API(上方翻譯的雲端 API 設定)</option></select></div>
+<div class="row sumLlama"><label>模型</label><input type="text" id="sumModel" placeholder="空白 = 跟校正設定相同"></div>
+<div class="row sumLlama"><label>本機 AI 位址</label><input type="text" id="sumUrl" placeholder="空白 = 跟校正設定相同"></div>
+<div class="row sumOwn"><label>整理用的模型</label><select id="sumFile"><option value="">(跟斷句 / 校正相同)</option></select></div>
+<div class="row sumOwn"><label></label><span id="sumOwnText" class="hint" style="margin:0;color:#8bc34a"></span></div>
+<div class="row sumOwn sumFileOpt"><label>另外啟動一個 llama-server</label><input type="checkbox" id="sumSeparate">
+  <span class="hint" style="margin:0">不勾(預設):整理時暫時換掉斷句 / 校正用的 llama-server(連接埠 +1),下次開始字幕自動換回,不多佔顯示卡記憶體,但字幕進行中不能用另選的模型整理。
+  勾選:另外啟動在連接埠 +2,字幕進行中也能整理,但三個模型同時佔顯示卡記憶體(顯示卡記憶體夠大再用)</span></div>
+<div class="row sumApi"><label>雲端模型</label><input type="text" id="sumApiModel" placeholder="空白 = 跟上方雲端 API 的模型相同"></div>
+<div class="row sumOwn"><label>整理時加大 context</label><input type="checkbox" id="sumBoost">
+  <input type="number" id="sumBoostCtx" min="4096" max="131072" step="4096" style="width:90px">
+  <span class="hint" style="margin:0">用這個 context 重新載入整理用的模型(字幕停止中,或另外啟動時),段數變少、前後文較連貫;下次開始字幕時自動換回</span></div>
+<div class="row"><label>每段最多幾個字</label><input type="number" id="sumChunk" min="0" max="200000" step="500" style="width:90px">
+  <span class="hint" style="margin:0">0 = 自動(雲端約 3 萬字,本機依 context 推算);長直播會自動分段整理再合併</span></div>
+<div class="hint">要用通用模型(Qwen、Gemma 等),純翻譯模型(PLaMo、HY-MT、Sakura)做不到。Gemma 4 E4B 支援到 128K context,context 32K 約多佔 1.8 GB 顯示卡記憶體。</div>
+
 <h2>聊天室 / 留言翻譯(YouTube、TwitCasting、Twitch)</h2>
 <div class="row"><label>直播聊天室翻譯</label><input type="checkbox" id="chatTr"><span class="hint" style="margin:0">總開關;開啟後每個分頁還要各自開啟(預設關閉)</span></div>
 <div class="hint">分頁開關:聊天室標題列(Twitch 在「實況聊天室」標題後面 /「影片留言」標題右側、TwitCasting 在留言列表上方)的「譯 開 / 譯 關」,或工具列選單的「此分頁」。
@@ -337,6 +384,15 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
   <option value="api">雲端 AI API</option>
   <option value="deepl">DeepL</option>
 </select></div>
+<div class="row" id="chatLlamaRow"><label>本機 AI 模型</label><select id="chatLlamaSrc">
+  <option value="same">跟翻譯相同</option>
+  <option value="step">跟斷句 / 校正相同</option>
+  <option value="custom">自訂位址與模型</option>
+</select><span class="hint" style="margin:0" id="chatLlamaHint"></span></div>
+<div class="row" id="chatLlamaCustom"><label>位址 / 模型</label><input type="text" id="chatLlamaUrl" placeholder="位址;空白 = 跟翻譯相同">
+  <input type="text" id="chatLlamaModel" placeholder="模型名稱(llama-server 單一模型可留空)"></div>
+<div class="row" id="chatApiRow"><label>雲端 AI 模型</label><input type="text" id="chatApiModel" placeholder="空白 = 跟翻譯相同">
+  <span class="hint" style="margin:0">例如聊天室改用較便宜、較快的模型</span></div>
 <div class="row"><label>每秒最多</label><input type="number" id="chatRate" min="0.2" max="10" step="0.5"><span class="hint" style="margin:0">則(自動模式);積超過 30 則時丟掉較舊的,只翻最新的</span></div>
 <div class="hint" id="chatGoogleHint" style="display:none;color:#e0a000">⚠ Google 翻譯使用的是免費端點,沒有正式額度,短時間請求太多會被暫時封鎖(HTTP 429),
 連字幕翻譯也會一起失敗。保護措施:所有 Google 請求至少間隔 0.7 秒;聊天室用 Google 時每 1.5 秒最多 1 則(上面設定更高也一樣);被擋過後 10 分鐘內自動放慢;
@@ -345,7 +401,8 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
 <div class="hint">「直播聊天室翻譯」適用 YouTube 直播聊天室、TwitCasting 播放頁旁的留言列表(直播、存檔)、Twitch 直播聊天室與影片回放留言;
 「影片留言翻譯按鈕」適用 YouTube 影片留言區、社群貼文(單篇貼文、頻道「貼文」分頁、首頁 / 訂閱內容)與 TwitCasting「全部留言」頁。</div>
 <div class="hint">譯文另起一行顯示在原文下方,原文的會員貼圖、表情、emoji 不受影響。已是目標語言、只有貼圖或符號的訊息不翻;
-與字幕用同一引擎時字幕優先。引擎的位址、金鑰、模型沿用上方「翻譯」的設定;不帶字幕上下文,校正模式改為一般翻譯。
+與字幕用同一引擎時字幕優先。引擎的金鑰等設定沿用上方「翻譯」;本機 AI / 雲端 AI 的模型可在上方另外選(模型跟翻譯不同時,依模型名稱選提示詞格式:PLaMo、HY-MT、Sakura 用各自的格式,其他用通用模型);
+不帶字幕上下文,校正模式改為一般翻譯。
 開啟或更新擴充功能後,已開著的 YouTube 分頁要重新整理才會生效。</div>
 
 <h2>字幕顯示</h2>

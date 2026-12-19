@@ -214,6 +214,45 @@ def llama_info():
     return dict(ok=True, exe=LLAMA_DEF_EXE, exists=os.path.isfile(LLAMA_DEF_EXE), tag=v.get("tag"), kind=v.get("kind"), dl=dl)
 
 
+# ---------- speech.cpp(Haas-JA 的辨識引擎,v1.22.0) ----------
+FW_APP = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "FWhisperGUI")
+
+
+def speech_exe():
+    la = os.environ.get("LOCALAPPDATA", "")
+    for p in (os.path.join(FW_APP, "speech.cpp", "speech.exe"),
+              os.path.join(la, "Programs", "speech.cpp", "current", "speech.exe"),
+              shutil.which("speech")):
+        if p and os.path.exists(p):
+            return p
+    return None
+
+
+def speech_info(msg):
+    exe = speech_exe()
+    if not exe:
+        return dict(ok=True, installed=False)
+    try:
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=15, creationflags=0x08000000).stdout
+    except Exception as e:
+        return dict(ok=True, installed=True, exe=exe, version=None, error=str(e))
+    m = re.search(r"speech\.cpp\s+(\d+(?:\.\d+)*)", out or "")
+    return dict(ok=True, installed=True, exe=exe, version=m.group(1) if m else None)
+
+
+def speech_update(msg):
+    # 在新的主控台視窗更新 speech.cpp 到最新版,並下載指定的模型(看得到進度;完成後按任意鍵關閉)
+    py = os.path.join(FW_APP, "venv", "Scripts", "python.exe")
+    if not os.path.exists(py):
+        py = sys.executable
+    pull = ",".join(n for n in msg.get("pull") or [] if re.fullmatch(r"[\w.:-]+", str(n))) or "haas-ja-v1.5"
+    script = os.path.join(HERE, "setup_env.py")
+    line = f'chcp 65001 >nul & title 更新 speech.cpp / Haas-JA & "{py}" "{script}" --haas --only-haas --pull={pull} & echo. & pause'
+    subprocess.Popen(f'cmd /c "{line}"', cwd=HERE, creationflags=subprocess.CREATE_NEW_CONSOLE,
+                     env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    return dict(ok=True)
+
+
 def llama_download(msg):
     # 在背景執行 llama_get.py(下載數百 MB,不能讓 Chrome 等),進度寫進 llama_get.json 供設定頁讀取
     try:
@@ -262,6 +301,8 @@ def llama_paths(msg):
     # slot 2 = 內建啟動的「斷句 / 校正用的模型」(另一個 llama-server,連接埠 +1),記錄與輸出分開存
     if str(msg.get("slot") or "1") == "2":
         return os.path.join(HERE, "llama2.pid"), os.path.join(HERE, "llama2.log")
+    if str(msg.get("slot") or "1") == "3":   # 整理另外啟動的(v1.20.1,連接埠 +2)
+        return os.path.join(HERE, "llama3.pid"), os.path.join(HERE, "llama3.log")
     return LLAMA_PID, LLAMA_LOG
 
 
@@ -306,7 +347,7 @@ def llama_builtin(msg):
     except OSError:
         proc = subprocess.Popen(line, creationflags=NO_WINDOW | NEW_GROUP, **kw)
     with open(pid_f, "w", encoding="utf-8") as f:
-        json.dump(dict(pid=proc.pid, port=port_, cmd=line, model=model + ("|" + mmproj if mmproj else ""), at=time.time()), f, ensure_ascii=False)
+        json.dump(dict(pid=proc.pid, port=port_, cmd=line, model=model + ("|" + mmproj if mmproj else "") + "#ctx=" + str(int(msg.get("ctx") or 4096)), at=time.time()), f, ensure_ascii=False)
     # 參數錯誤、模型格式不支援等會在幾秒內結束:把記錄檔最後幾行回報給使用者
     t0 = time.time()
     while time.time() - t0 < 4:
@@ -419,6 +460,18 @@ def main():
             else:
                 subprocess.Popen(["cmd", "/c", bat], cwd=os.path.dirname(HERE), creationflags=subprocess.CREATE_NEW_CONSOLE)
                 r = dict(ok=True)
+        elif cmd in ("arch_save", "arch_load", "arch_clean", "arch_open", "arch_info", "arch_extra",
+                     "arch_search", "arch_read", "arch_delete", "arch_open_file"):
+            # 字幕存檔(v1.20.0)、搜尋 / 瀏覽(v1.21.0)
+            import archive
+            r = dict(arch_save=archive.save, arch_load=archive.load, arch_clean=archive.clean,
+                     arch_open=archive.open_folder, arch_info=archive.info, arch_extra=archive.save_extra,
+                     arch_search=archive.search, arch_read=archive.read_one, arch_delete=archive.delete_session,
+                     arch_open_file=archive.open_file)[cmd](msg)
+        elif cmd == "speech_info":
+            r = speech_info(msg)
+        elif cmd == "speech_update":
+            r = speech_update(msg)
         elif cmd == "open_dict_folder":
             d = os.path.join(os.environ.get("LOCALAPPDATA", ""), "FWhisperGUI", "dicts")
             os.makedirs(d, exist_ok=True)

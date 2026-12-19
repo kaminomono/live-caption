@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>直播整理</title>
+<style>
+  body { margin: 0; font: 14px "Microsoft JhengHei", "Yu Gothic UI", sans-serif; background: #181818; color: #eee; }
+  main { max-width: 980px; margin: 0 auto; padding: 16px 20px 60px; }
+  h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 22px 0 8px; border-bottom: 1px solid #333; padding-bottom: 4px; }
+  .muted { color: #9e9e9e; font-size: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  button { padding: 6px 12px; border: 0; border-radius: 4px; background: #424242; color: #fff; cursor: pointer; font-size: 13px; }
+  button:hover { background: #555; } button:disabled { opacity: .5; cursor: default; }
+  button.main { background: #1565c0; font-weight: bold; } button.main:hover { background: #1976d2; }
+  select, input[type=file] { background: #262626; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 4px; }
+  #info { background: #222; border-radius: 4px; padding: 8px 10px; line-height: 1.6; }
+  .warn { color: #ffb74d; } .bad { color: #e57373; } .ok { color: #81c784; }
+  #progress { white-space: pre-line; font-size: 12px; color: #bbb; margin-top: 6px; }
+  #summary p { line-height: 1.7; margin: 6px 0; }
+  ul.tl { list-style: none; padding: 0; margin: 0; } ul.tl li { padding: 4px 0; border-bottom: 1px solid #262626; line-height: 1.5; }
+  .time { display: inline-block; min-width: 78px; color: #8ab4f8; font-family: Consolas, monospace; font-size: 12px; }
+  a.time { text-decoration: none; } a.time:hover { text-decoration: underline; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #2a2a2a; vertical-align: top; }
+  th { color: #aaa; font-weight: normal; }
+  td.n { color: #888; width: 50px; }
+  .copybox { width: 100%; min-height: 90px; background: #111; color: #ddd; border: 1px solid #333; border-radius: 4px; font-family: Consolas, monospace; font-size: 12px; }
+  .sus { color: #ffb74d; font-size: 12px; }
+  details { margin: 6px 0; } summary { cursor: pointer; color: #bbb; }
+</style></head>
+<body><main>
+  <h1>直播整理</h1>
+  <div class="muted" id="srcTitle">-</div>
+
+  <div class="row">
+    <label>來源</label>
+    <select id="src">
+      <option value="cur">這一場(歷史面板)</option>
+      <option value="prev">上一場(從存檔讀回的)</option>
+      <option value="arch" style="display:none">存檔</option>
+      <option value="browse">從存檔瀏覽頁挑選…</option>
+      <option value="file">開啟存檔檔案(.jsonl)…</option>
+    </select>
+    <input type="file" id="file" accept=".jsonl" style="display:none">
+    <span id="srcInfo" class="muted"></span>
+  </div>
+  <div id="info">讀取設定中…</div>
+  <div class="row">
+    <button class="main" id="run">開始整理</button>
+    <button id="cancel" disabled>停止</button>
+    <span class="muted">整理只在按下時執行;本機 AI 處理長直播可能要幾分鐘,期間電腦會比較忙。</span>
+  </div>
+  <div id="progress"></div>
+
+  <div id="out" style="display:none">
+    <div class="row">
+      <button id="copyMd">複製整理結果(Markdown)</button>
+      <button id="saveMd">下載 .md</button>
+      <button id="saveArch">存到存檔資料夾</button>
+      <span id="saveMsg" class="muted"></span>
+    </div>
+    <h2>摘要</h2><div id="summary"></div>
+    <h2>重點</h2><ul class="tl" id="highlights"></ul>
+    <h2>時間軸</h2><ul class="tl" id="timeline"></ul>
+
+    <h2>建議加入修正字典</h2>
+    <div class="muted">AI 從字幕找出同一個名詞的不同寫法 / 可能聽錯的寫法(只列出字幕裡真的出現過的)。勾選要加入的,按「複製」後到
+      設定頁 →「修正字典」分頁 → 切到文字檢視,貼在最後面再儲存。</div>
+    <table id="dictTbl"><thead><tr><th style="width:28px"><input type="checkbox" id="dictAll"></th><th>字幕中的寫法</th><th>正確寫法</th><th>次數</th><th>類型</th></tr></thead><tbody></tbody></table>
+    <div class="row"><label><input type="checkbox" id="dictHot" checked> 同時加成熱詞(+正確寫法)</label><button id="dictCopy">複製勾選的規則</button></div>
+    <textarea class="copybox" id="dictOut" readonly></textarea>
+
+    <h2>建議加入翻譯術語表</h2>
+    <div class="muted">固定專有名詞的譯名(術語表已經有的不列出)。勾選後按「複製」,貼到設定頁 →「修正字典」分頁的翻譯術語表。</div>
+    <table id="termTbl"><thead><tr><th style="width:28px"><input type="checkbox" id="termAll"></th><th>原文</th><th>建議譯名</th><th>次數</th></tr></thead><tbody></tbody></table>
+    <div class="row"><button id="termCopy">複製勾選的術語</button></div>
+    <textarea class="copybox" id="termOut" readonly></textarea>
+
+    <h2>可疑的句子</h2>
+    <div class="muted">這些句子很可能是辨識錯誤或熱詞誤插入,整理時已提醒 AI 不要採用(除非前後文能證實)。</div>
+    <details><summary id="susHead">-</summary><ul class="tl" id="susList"></ul></details>
+  </div>
+</main>
+<script src="defaults.js"></script>
+<script src="summary.js"></script>
+</body></html>
