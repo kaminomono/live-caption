@@ -10,12 +10,42 @@ let saveTimer = null;
 
 // ---------- 分頁 ----------
 function showPage(id) {
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.page === id));
+  document.querySelectorAll('nav button[data-page]').forEach(b => b.classList.toggle('on', b.dataset.page === id));
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === id));
+  document.body.classList.toggle('general', id === 'general');   // 左側章節導覽只在一般設定顯示
   location.hash = id;
   if (id === 'dicts') DictEditor.open();
 }
-document.querySelectorAll('nav button').forEach(b => b.onclick = () => showPage(b.dataset.page));
+document.querySelectorAll('nav button[data-page]').forEach(b => b.onclick = () => showPage(b.dataset.page));
+document.body.classList.add('general');
+$('navArchive').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('archive.html') });
+
+// ---------- 左側章節導覽(v1.25.0):依一般設定裡的標題產生,捲動時標示目前所在的章節 ----------
+const TOC_NAME = t => t.replace(/[((].*$/, '').trim();
+const tocLinks = [];
+document.querySelectorAll('#general > h2').forEach((h, i) => {
+  h.id = h.id || 'sec' + i;
+  const a = document.createElement('a');
+  a.href = '#'; a.textContent = TOC_NAME(h.textContent);
+  a.onclick = e => { e.preventDefault(); h.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  $('toc').appendChild(a);
+  tocLinks.push([h, a]);
+});
+function tocSpy() {
+  let cur = tocLinks[0];
+  for (const x of tocLinks) if (x[0].getBoundingClientRect().top < 120) cur = x;
+  // 捲到底時最後一節可能到不了上方,直接標最後一節
+  if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) cur = tocLinks[tocLinks.length - 1];
+  for (const x of tocLinks) x[1].classList.toggle('on', x === cur);
+}
+window.addEventListener('scroll', tocSpy, { passive: true });
+setTimeout(tocSpy, 300);
+const goSec = name => { const x = tocLinks.find(([h]) => h.textContent.startsWith(name)); if (x) { showPage('general'); x[0].scrollIntoView({ behavior: 'smooth' }); } };
+
+// ---------- 右上角:更新(v1.25.0) ----------
+$('updBadge').onclick = e => { e.stopPropagation(); $('updPanel').classList.toggle('on'); };
+$('updPanel').onclick = e => e.stopPropagation();
+document.addEventListener('click', () => $('updPanel').classList.remove('on'));
 
 function setOptions(sel, values, cur, keepFirst) {
   const first = keepFirst ? sel.options[0] : null;
@@ -103,6 +133,64 @@ function sepState(ok, h) {
   e.textContent = `✓ 運作中:模型已載入(${s.device === 'GPU' ? 'NVIDIA 顯示卡' : 'CPU'});這次啟動服務後已分離 ${s.count} 句${when}`;
 }
 $('sepRecheck').onclick = () => { Srv.close(); probe(); };
+
+// ---------- 上方的模型燈號(v1.25.0):綠 = 已啟動、黃 = 載入中 / 會在開始字幕時載入、紅 = 沒有執行、灰 = 沒有使用 ----------
+const LIGHTS = [['asr', '辨識', '轉錄'], ['tr', '翻譯 AI', '翻譯'], ['step', '斷句 / 校正 AI', '斷句與校正'], ['sep', '人聲分離', '轉錄'],
+                ['sum', '整理', '整理'], ['chat', '聊天室翻譯', '聊天室']];
+for (const [k, name, sec] of LIGHTS) {
+  const sp = document.createElement('span'); sp.className = 'lt'; sp.id = 'lt_' + k;
+  sp.innerHTML = '<i></i>'; sp.append(name); sp.onclick = () => goSec(sec);
+  $('lights').appendChild(sp);
+}
+function light(k, c, tip) { const e = $('lt_' + k); e.querySelector('i').className = c; e.title = tip; }
+// 另開一條連線讀 hello(不影響設定頁原本的連線與選單)
+function srvPeek() {
+  return new Promise(res => {
+    let ws, done = false;
+    const end = v => { if (done) return; done = true; try { ws.close(); } catch {} res(v); };
+    try { ws = new WebSocket($('serverUrl').value || LC_DEFAULTS.serverUrl); } catch { return res(null); }
+    ws.onmessage = e => { try { const m = JSON.parse(e.data); if (m.type === 'hello') end(m); } catch {} };
+    ws.onerror = ws.onclose = () => end(null);
+    setTimeout(() => end(null), 2500);
+  });
+}
+const slotLight = s => !s ? ['', ''] : s.starting || s.health === 'loading' ? ['y', '載入中'] : s.health === 'ok' ? ['g', '執行中']
+  : ['r', '未執行' + (s.used ? '(開始字幕時會自動啟動)' : '')];
+let lightT = null;
+async function lightsPoll() {
+  clearTimeout(lightT);
+  if (!document.hidden) {
+    const [h, ls, ex] = await Promise.all([srvPeek(), chrome.runtime.sendMessage({ type: 'llamaStatus' }).catch(() => null),
+                                           chrome.runtime.sendMessage({ type: 'extraLights' }).catch(() => null)]);
+    // 整理 / 聊天室翻譯(v1.25.1):由背景依設定判斷
+    for (const k of ['sum', 'chat']) light(k, ex && ex.ok && ex[k] ? ex[k].c : '', ex && ex.ok && ex[k] ? ex[k].t : '背景沒有回應');
+    // 辨識:字幕服務 + 辨識模型
+    if (!h) light('asr', 'r', '字幕服務沒有執行');
+    else if (h.loaded) light('asr', 'g', `辨識模型已載入:${h.loaded}` + (h.speech_id ? `(${h.speech_id})` : ''));
+    else light('asr', 'y', '字幕服務執行中;辨識模型會在開始字幕時載入');
+    // 翻譯 AI / 斷句・校正 AI:本機 AI(llama-server)
+    const slots = (ls && ls.ok && ls.slots) || [];
+    const s1 = slots.find(x => x.slot === 1), s2 = slots.find(x => x.slot === 2);
+    if (!$('translate').checked || $('engine').value !== 'llama') light('tr', '', '不是用本機 AI 翻譯' + ($('translate').checked ? `(目前:${$('engine').selectedOptions[0]?.textContent || $('engine').value})` : '(翻譯關閉)'));
+    else { const [c, t] = slotLight(s1); light('tr', c, `翻譯用的本機 AI:${t}` + (s1 ? `(連接埠 ${s1.port})` : '')); }
+    if (s2) { const [c, t] = slotLight(s2); light('step', c, `斷句 / 校正用的本機 AI:${t}(連接埠 ${s2.port})`); }
+    else {
+      const used = ($('segMode').value === 'ai' && $('segAi').value === 'llama') || ($('fixMode').value === 'ai' && $('fixAi').value === 'llama');
+      light('step', used ? slotLight(s1)[0] : '', used ? `沒有另外選「斷句 / 校正用的模型」,跟翻譯共用同一個本機 AI(${slotLight(s1)[1]})` : '沒有用本機 AI 斷句 / 校正');
+    }
+    // 人聲分離
+    const sm = $('sepMode').value;
+    if (sm === 'off') light('sep', '', '人聲分離關閉');
+    else if (!h) light('sep', 'r', '字幕服務沒有執行,無法確認');
+    else if (!h.sep || !h.sep.installed) light('sep', 'r', '未安裝' + (h.sep && h.sep.reason ? ':' + h.sep.reason : ''));
+    else if (h.sep.error) light('sep', 'r', h.sep.error);
+    else if (h.sep.device) light('sep', 'g', `模型已載入(${h.sep.device})`);
+    else light('sep', 'y', '已安裝;模型會在第一次需要分離時載入');
+  }
+  lightT = setTimeout(lightsPoll, 6000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) lightsPoll(); });
+setTimeout(lightsPoll, 500);
 $('sepMode').addEventListener('change', () => sepState(!!(Srv.ws && Srv.ws.readyState === 1), Srv.hello));
 
 async function probe() {
@@ -156,6 +244,10 @@ function updShow() {
       for (const t of v.items) { const li = document.createElement('li'); li.textContent = t; ul.append(li); }
       box.append(h, ul);
     }
+    // 右上角的狀態:有新版本時變藍色
+    const has = info.latest && newer(info.latest, cur);
+    $('updBadge').textContent = has ? `🔔 有新版本 v${info.latest}` : `v${cur}` + (info.latest ? ' ✓ 最新' : '');
+    $('updBadge').classList.toggle('new', !!has);
     const sk = o.updateSkip && info.latest && !newer(info.latest, o.updateSkip) && newer(info.latest, cur);
     $('updSkipRow').style.display = sk ? '' : 'none';
     $('updSkipVer').textContent = o.updateSkip || '';
@@ -680,3 +772,36 @@ function sumShow() {
 ['sumAi', 'llamaAutoStart', 'llamaLaunch', 'llamaModelFile', 'llamaStepFile', 'sumFile', 'sumSeparate', 'llamaUrl']
   .forEach(id => $(id).addEventListener('change', sumShow));
 setTimeout(sumShow, 800);
+
+// ---------- 整理的提示詞(v1.23.0):依模型大小自動選預設;進階可自訂 ----------
+function sumModelName() {
+  if ($('sumAi').value === 'api') return '';
+  if (llamaOwn()) return $('sumFile').value || ownStepFile() || $('llamaModelFile').value;
+  return $('sumModel').value || $('segModel').value || $('llamaModel').value;
+}
+function sumPresetNow() {
+  return $('sumPreset').value !== 'auto' ? $('sumPreset').value : sumPresetFor($('sumAi').value, sumModelName());
+}
+function sumPresetShow() {
+  const p = sumPresetNow(), n = sumModelName();
+  $('sumPresetHint').textContent = $('sumPreset').value === 'auto'
+    ? `目前判斷:${SUM_PRESETS[p].label.replace(/\s*\(.*/, '')}` + (n && $('sumAi').value !== 'api' ? `(${n.split(/[\\/]/).pop()}${sumModelSize(n) ? ',' + sumModelSize(n) + 'B' : ',看不出大小'})` : '')
+    : '';
+}
+['sumAi', 'sumPreset', 'sumFile', 'sumModel', 'llamaModelFile', 'llamaStepFile', 'llamaLaunch', 'llamaAutoStart']
+  .forEach(id => $(id).addEventListener('change', sumPresetShow));
+setTimeout(sumPresetShow, 900);
+$('sumFields').textContent = Object.entries(SUM_FIELDS).map(([k, v]) => `${k} ${v}`).join(';');
+const SUM_P = { sumPMap: 'map', sumPOverview: 'overview', sumPThemes: 'themes' };
+function sumPromptSet(vals, msg) {
+  for (const id of Object.keys(SUM_P)) { $(id).value = vals[SUM_P[id]] || ''; $(id).dispatchEvent(new Event('change')); }
+  $('sumPromptMsg').textContent = msg; setTimeout(() => $('sumPromptMsg').textContent = '', 3000);
+}
+$('sumPromptFill').onclick = () => {
+  if (Object.keys(SUM_P).some(id => $(id).value.trim()) && !confirm('會蓋掉目前自訂的提示詞,確定嗎?')) return;
+  const p = sumPresetNow();
+  sumPromptSet(SUM_TEMPLATES[p], '已填入「' + SUM_PRESETS[p].label.replace(/\s*\(.*/, '') + '」的預設');
+};
+$('sumPromptClear').onclick = () => sumPromptSet({}, '已清空,改用預設');
+// 有自訂提示詞時展開進階區塊,提醒正在使用
+setTimeout(() => { if (Object.keys(SUM_P).some(id => $(id).value.trim())) $('sumAdv').open = true; }, 900);

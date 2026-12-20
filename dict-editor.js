@@ -55,12 +55,28 @@ const DictEditor = (() => {
   }
 
   // ---------- 翻譯術語表(<名稱>.terms,只給直播即時字幕用;格式:原文 => 譯名 #備註) ----------
-  const TERMS_HEAD = '# 翻譯術語表(直播即時字幕用,FWhisperGUI 不讀取)\n# 原文 => 譯名 #備註\n';
+  const TERMS_HEAD = '# 翻譯術語表(直播即時字幕用,FWhisperGUI 不讀取)\n# 原文 => 譯名 #備註\n'
+    + '# [頻道 平台|頻道名稱|@handle 或頻道 ID] 之後的術語只用在那個頻道(優先於一般術語);[全部] 回到一般術語\n';
+  // 頻道專用術語(v1.25.1):每列可指定平台、頻道名稱、@handle / 頻道 ID;存檔時依頻道分區段寫成 [頻道 …]
+  const CH_SITES = [['', '全部頻道'], ['youtube', 'YouTube'], ['twitch', 'Twitch'], ['twitcasting', 'TwitCasting'], ['other', '其他']];
+  const SITE_IN = { youtube: 'youtube', twitch: 'twitch', twitcasting: 'twitcasting', '其他': 'other', other: 'other', '全部': '', all: '' };
+  const SITE_OUT = { '': '全部', youtube: 'YouTube', twitch: 'Twitch', twitcasting: 'TwitCasting', other: '其他' };
+  const isId = x => x.startsWith('@') || /^UC[\w-]{20,}$/.test(x);
+  function parseChannel(head) {
+    const parts = head.split(/[|｜]/).map(x => x.trim());
+    let site = '', name = '', id = '';
+    if (parts.length && parts[0].toLowerCase() in SITE_IN) { site = SITE_IN[parts.shift().toLowerCase()]; [name = '', id = ''] = parts; }
+    else { name = parts.find(x => x && !isId(x)) || ''; id = parts.find(isId) || ''; }   // v1.25.0 的 [頻道 名稱|@handle]
+    return { site, name, id };
+  }
   function parseTerms(text) {
     const out = [];
+    let ch = { site: '', name: '', id: '' };
     for (let ln of (text || '').split(/\r?\n/)) {
       ln = ln.trim();
       if (!ln || ln.startsWith('#')) continue;
+      const m = ln.match(/^\[\s*(?:頻道|频道|channel)\s*[:：]?\s*(.*?)\s*\]$/i);
+      if (m || /^\[(全部|all)\]$/i.test(ln)) { ch = m ? parseChannel(m[1]) : { site: '', name: '', id: '' }; continue; }
       let note = '';
       const k = ln.indexOf(' #');
       if (k >= 0) { note = ln.slice(k + 2).trim(); ln = ln.slice(0, k); }
@@ -68,14 +84,25 @@ const DictEditor = (() => {
       if (!sep) continue;
       const i = ln.indexOf(sep);
       const src = ln.slice(0, i).trim(), dst = ln.slice(i + sep.length).trim();
-      if (src && dst) out.push({ src, dst, note });
+      if (src && dst) out.push({ src, dst, note, ...ch });
     }
     return out;
   }
   function termsToText(rows) {
-    const body = rows.filter(r => r.src.trim() && r.dst.trim())
-      .map(r => `${r.src.trim()} => ${r.dst.trim()}` + (r.note.trim() ? ` #${r.note.trim()}` : ''));
-    return body.length ? TERMS_HEAD + body.join('\n') + '\n' : '';
+    const line = r => `${r.src.trim()} => ${r.dst.trim()}` + (r.note.trim() ? ` #${r.note.trim()}` : '');
+    const ok = rows.filter(r => r.src.trim() && r.dst.trim());
+    const key = r => [r.site || '', (r.name || '').trim(), (r.id || '').trim()].join('|');
+    // 一般術語在前,各頻道依第一次出現的順序分區段
+    const groups = new Map();
+    for (const r of ok) { const k = key(r); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+    const out = [...(groups.get('||') || []).map(line)];
+    for (const [k, rs] of groups) {
+      if (k === '||') continue;
+      const [site, name, id] = k.split('|');
+      out.push('', `[頻道 ${SITE_OUT[site] || '全部'}|${name}|${id}]`, ...rs.map(line));
+    }
+    if (groups.size > 1 || !groups.has('||')) out.push('', '[全部]');
+    return ok.length ? TERMS_HEAD + out.join('\n').replace(/^\n+/, '') + '\n' : '';
   }
 
   // ---------- 規則檢查(移植自 check_rule;正規式語法以服務端 Python 檢查為準) ----------
@@ -255,14 +282,17 @@ const DictEditor = (() => {
     const tip = document.createElement('div');
     tip.className = 'hint'; tip.style.margin = '0 0 8px';
     tip.textContent = '翻譯時遇到原文就照指定譯名翻(例:ぺこら → 佩克拉)。只有句子裡實際出現的詞會帶進提示詞。'
-      + '修正字典的熱詞與正確寫法會自動當成「已知專有名詞」給校正模式參考,不必重複填。';
+      + '修正字典的熱詞與正確寫法會自動當成「已知專有名詞」給校正模式參考,不必重複填。'
+      + '「頻道」選平台後,這一列只用在那個頻道(優先於一般術語):填頻道名稱(部分符合即可)或 @handle / 頻道 ID'
+      + '(YouTube 的 @handle 或 UC 開頭的 ID、Twitch / TwitCasting 的帳號);兩格都空白 = 這個平台的所有頻道。';
     body.appendChild(tip);
     const t = document.createElement('table');
-    t.innerHTML = '<thead><tr><th></th><th>原文</th><th>譯名</th><th style="width:30%">備註(Sakura 會參考)</th><th style="width:40px"></th></tr></thead>';
+    t.innerHTML = '<thead><tr><th></th><th>原文</th><th>譯名</th><th style="width:18%">備註(Sakura 會參考)</th>'
+      + '<th style="width:110px">頻道</th><th style="width:14%">頻道名稱</th><th style="width:14%">@handle / 頻道 ID</th><th style="width:40px"></th></tr></thead>';
     const tb = document.createElement('tbody');
     const edited = () => { cur.termsEdited = true; setDirty(true); };
     rows.forEach((r, i) => {
-      if (f && ![r.src, r.dst, r.note].some(x => x.includes(f))) return;
+      if (f && ![r.src, r.dst, r.note, r.name || '', r.id || ''].some(x => x.includes(f))) return;
       const tr = document.createElement('tr');
       const n = document.createElement('td'); n.className = 'n'; n.textContent = i + 1;
       const td = (val, ph, fn) => { const c = document.createElement('td'); c.appendChild(input(val, ph, fn)); return c; };
@@ -270,8 +300,20 @@ const DictEditor = (() => {
       const db = document.createElement('button'); db.className = 'gray'; db.textContent = '✕';
       db.onclick = () => { rows.splice(i, 1); edited(); drawTerms(); };
       del.appendChild(db);
+      // 頻道:平台下拉選單 + 名稱 + @handle / ID(選「全部頻道」時後兩格停用)
+      const siteTd = document.createElement('td'), sel = document.createElement('select');
+      for (const [v, l] of CH_SITES) { const o = document.createElement('option'); o.value = v; o.textContent = l; sel.appendChild(o); }
+      sel.value = r.site || '';
+      const nameTd = td(r.name || '', '頻道名稱', v => { r.name = v; edited(); }, !r.site);
+      const idTd = td(r.id || '', r.site === 'youtube' ? '@handle 或 UC…' : r.site === 'other' ? '(網域填在名稱)' : '帳號 ID', v => { r.id = v; edited(); }, !r.site);
+      sel.onchange = () => {
+        r.site = sel.value;
+        if (!r.site) { r.name = ''; r.id = ''; }
+        edited(); drawTerms();
+      };
+      siteTd.appendChild(sel);
       tr.append(n, td(r.src, '原文', v => { r.src = v; edited(); }), td(r.dst, '譯名', v => { r.dst = v; edited(); }),
-        td(r.note, '備註', v => { r.note = v; edited(); }), del);
+        td(r.note, '備註', v => { r.note = v; edited(); }), siteTd, nameTd, idTd, del);
       tb.appendChild(tr);
     });
     t.appendChild(tb); body.appendChild(t);
@@ -406,7 +448,7 @@ const DictEditor = (() => {
     if (!cur) return;
     $('dFilter').value = '';
     if (view === 'terms') {
-      cur.termRows.push({ src: '', dst: '', note: '' });
+      cur.termRows.push({ src: '', dst: '', note: '', site: '', name: '', id: '' });
       cur.termsEdited = true; setDirty(true); drawTerms();
       const ins = $('dbody').querySelectorAll('tbody tr:last-child input[type=text]');
       if (ins[0]) { ins[0].focus(); ins[0].scrollIntoView({ block: 'nearest' }); }

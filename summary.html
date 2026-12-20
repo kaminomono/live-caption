@@ -14,16 +14,17 @@
   .warn { color: #ffb74d; } .bad { color: #e57373; } .ok { color: #81c784; }
   #progress { white-space: pre-line; font-size: 12px; color: #bbb; margin-top: 6px; }
   #summary p { line-height: 1.7; margin: 6px 0; }
-  ul.tl { list-style: none; padding: 0; margin: 0; } ul.tl li { padding: 4px 0; border-bottom: 1px solid #262626; line-height: 1.5; }
-  .time { display: inline-block; min-width: 78px; color: #8ab4f8; font-family: Consolas, monospace; font-size: 12px; }
+  #keypoints li, #observations li { line-height: 1.7; margin: 2px 0; }
+  #timeline td { line-height: 1.6; padding: 6px; } #timeline td.span { white-space: nowrap; color: #888; font-size: 12px; } #timeline td.ttl { font-weight: bold; }
+  #themes h3 { font-size: 15px; margin: 14px 0 4px; } #themes p { line-height: 1.7; margin: 4px 0; }
+  .time { display: inline-block; color: #8ab4f8; font-family: Consolas, monospace; font-size: 12px; }
   a.time { text-decoration: none; } a.time:hover { text-decoration: underline; }
   table { border-collapse: collapse; width: 100%; font-size: 13px; }
   th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #2a2a2a; vertical-align: top; }
   th { color: #aaa; font-weight: normal; }
   td.n { color: #888; width: 50px; }
-  .copybox { width: 100%; min-height: 90px; background: #111; color: #ddd; border: 1px solid #333; border-radius: 4px; font-family: Consolas, monospace; font-size: 12px; }
-  .sus { color: #ffb74d; font-size: 12px; }
   details { margin: 6px 0; } summary { cursor: pointer; color: #bbb; }
+  #mergeList label { display: block; font-size: 13px; margin: 2px 0; } #mergeList .muted { margin-left: 6px; }
 </style></head>
 <body><main>
   <h1>直播整理</h1>
@@ -41,8 +42,16 @@
     <input type="file" id="file" accept=".jsonl" style="display:none">
     <span id="srcInfo" class="muted"></span>
   </div>
+  <div id="mergeBox" style="display:none;background:#1f2a38;padding:8px 12px;border-radius:4px;margin:6px 0">
+    <div id="mergeHead" style="margin-bottom:4px"></div><div id="mergeList"></div>
+    <button id="mergeApply" style="margin-top:6px">合併後重新載入</button>
+  </div>
   <div id="info">讀取設定中…</div>
   <div class="row">
+    <select id="layout" title="整理結果的結構">
+      <option value="full">完整版(整體摘要、內容時間軸、主題分析、整體觀察)</option>
+      <option value="compact">精簡版(整體摘要、內容時間軸)</option>
+    </select>
     <button class="main" id="run">開始整理</button>
     <button id="cancel" disabled>停止</button>
     <span class="muted">整理只在按下時執行;本機 AI 處理長直播可能要幾分鐘,期間電腦會比較忙。</span>
@@ -56,28 +65,15 @@
       <button id="saveArch">存到存檔資料夾</button>
       <span id="saveMsg" class="muted"></span>
     </div>
-    <h2>摘要</h2><div id="summary"></div>
-    <h2>重點</h2><ul class="tl" id="highlights"></ul>
-    <h2>時間軸</h2><ul class="tl" id="timeline"></ul>
-
-    <h2>建議加入修正字典</h2>
-    <div class="muted">AI 從字幕找出同一個名詞的不同寫法 / 可能聽錯的寫法(只列出字幕裡真的出現過的)。勾選要加入的,按「複製」後到
-      設定頁 →「修正字典」分頁 → 切到文字檢視,貼在最後面再儲存。</div>
-    <table id="dictTbl"><thead><tr><th style="width:28px"><input type="checkbox" id="dictAll"></th><th>字幕中的寫法</th><th>正確寫法</th><th>次數</th><th>類型</th></tr></thead><tbody></tbody></table>
-    <div class="row"><label><input type="checkbox" id="dictHot" checked> 同時加成熱詞(+正確寫法)</label><button id="dictCopy">複製勾選的規則</button></div>
-    <textarea class="copybox" id="dictOut" readonly></textarea>
-
-    <h2>建議加入翻譯術語表</h2>
-    <div class="muted">固定專有名詞的譯名(術語表已經有的不列出)。勾選後按「複製」,貼到設定頁 →「修正字典」分頁的翻譯術語表。</div>
-    <table id="termTbl"><thead><tr><th style="width:28px"><input type="checkbox" id="termAll"></th><th>原文</th><th>建議譯名</th><th>次數</th></tr></thead><tbody></tbody></table>
-    <div class="row"><button id="termCopy">複製勾選的術語</button></div>
-    <textarea class="copybox" id="termOut" readonly></textarea>
-
-    <h2>可疑的句子</h2>
-    <div class="muted">這些句子很可能是辨識錯誤或熱詞誤插入,整理時已提醒 AI 不要採用(除非前後文能證實)。</div>
-    <details><summary id="susHead">-</summary><ul class="tl" id="susList"></ul></details>
+    <h2>整體摘要</h2><div id="summary"></div><ul id="keypoints"></ul>
+    <h2>內容時間軸</h2>
+    <table id="timeline"><thead><tr><th style="width:150px">時段</th><th style="width:180px">主題</th><th>內容摘要</th></tr></thead><tbody></tbody></table>
+    <div id="themesBox"><h2>主題分析</h2><div id="themes"></div></div>
+    <div id="obsBox"><h2>整體觀察</h2><ul id="observations"></ul></div>
   </div>
 </main>
 <script src="defaults.js"></script>
+<script src="arch-merge.js"></script>
+<script src="sum-prompts.js"></script>
 <script src="summary.js"></script>
 </body></html>

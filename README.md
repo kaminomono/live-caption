@@ -1,4 +1,4 @@
-# 直播即時字幕（live-caption）v1.22.0
+# 直播即時字幕（live-caption）v1.25.1
 
 Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取瀏覽器分頁的聲音，交給本機的 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 即時轉成文字，再用 Google 翻譯、本機 llama-server、雲端 AI API 或 DeepL 翻譯成**雙語字幕**，顯示在網頁內懸浮框或獨立懸浮視窗，並在側邊面板保留整場紀錄。YouTube、ツイキャス（TwitCasting）、Twitch 或任何有聲音的分頁都能用；另外也能翻譯直播聊天室與影片留言。
 
@@ -123,7 +123,7 @@ v1.19.0 起，新版本提示與 `更新.bat` 只看**已發布的 Release**，`
 - **側邊歷史面板**：整場紀錄，點一句可複製，可匯出 SRT / TXT；也能開在新分頁或獨立小視窗
 - **字幕存檔**：每場字幕依網址分資料夾自動存成 JSONL + SRT（位置可自訂，預設保留 90 天）；同一個網址再開字幕時可看到上一場紀錄
 - **存檔瀏覽**：用關鍵字、網址、網站、日期或字幕內容搜尋以前的場次（全形 / 半形、平假名 / 片假名視為相同），直接整理、開啟 SRT 或刪除
-- **直播整理**：按下才執行的摘要、重點、時間軸；長直播自動分段再合併，標出可疑句、統一名詞寫法，並列出建議加入修正字典 / 翻譯術語表的內容（勾選後複製）
+- **直播整理**：按下才執行的整體摘要、內容時間軸（時段＋主題＋內容）、主題分析與整體觀察（可選精簡版）；長直播自動分段再合併，可疑句提醒 AI 不要採用、統一名詞寫法；提示詞依模型大小自動選（小型本機 / 中大型本機 / 雲端），可選詳細程度、補充要求或完整自訂提示詞
 - **自動啟動本地 AI**：需要時自動啟動 llama-server，閒置後自動關閉；「內建啟動」只要指定模型資料夾，可一鍵下載官方 llama-server（CUDA / Vulkan / CPU）；斷句 / 校正可另選通用模型，自動再啟動一個 llama-server
 
 ## 專案結構
@@ -134,7 +134,9 @@ v1.19.0 起，新版本提示與 `更新.bat` 只看**已發布的 Release**，`
 ├─ pcm-worklet.js                  降頻為 16kHz 單聲道
 ├─ content.js / content.css        字幕懸浮框 / 獨立懸浮視窗
 ├─ popup.* / sidepanel.*           工具列選單、歷史面板（側邊面板 / 分頁 / 小視窗）
-├─ summary.html / summary.js       整理頁（摘要、重點、時間軸、字典建議）
+├─ summary.html / summary.js       整理頁（整體摘要、內容時間軸、主題分析、整體觀察）
+├─ sum-prompts.js                  整理的提示詞預設與組合（整理頁、設定頁共用）
+├─ arch-merge.js                   同一場直播的分段判斷與合併（存檔瀏覽頁、整理頁共用）
 ├─ archive.html / archive.js       存檔瀏覽頁（搜尋、整理、開啟、刪除）
 ├─ options.* / srv.js / dict-editor.js  設定頁、服務連線、修正字典編輯器
 ├─ defaults.js                     預設設定
@@ -198,6 +200,7 @@ v1.19.0 起，新版本提示與 `更新.bat` 只看**已發布的 Release**，`
 | [Cohere Transcribe 2 / Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)（GGUF 轉換版：[cstr/cohere-transcribe-2.0-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF)） | Apache-2.0 |
 | [Qwen3](https://huggingface.co/Qwen/Qwen3-8B) | Apache-2.0 |
 | [HY-MT1.5](https://huggingface.co/tencent/HY-MT1.5-7B)（騰訊） | [Tencent HY Community License](https://huggingface.co/tencent/HY-MT1.5-7B/blob/main/License.txt)（不適用於歐盟、英國、南韓） |
+| [Hy-MT3 1.8B](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF)（騰訊） | Apache-2.0 |
 | [PLaMo 3 Translate 0.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b) | [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en) |
 | [Sakura-GalTransl-7B](https://huggingface.co/SakuraLLM/Sakura-GalTransl-7B-v3.7) | CC BY-NC-SA 4.0（**禁止商業使用**） |
 
@@ -209,4 +212,4 @@ v1.19.0 起，新版本提示與 `更新.bat` 只看**已發布的 Release**，`
 
 | 功能 | 參考來源 | 原專案授權 |
 |---|---|---|
-| 採用 Kotoba-Whisper / Haas-JA、暫定文字的 LocalAgreement、常用短句對照、內建直播用語、幻覺過濾、推論資源限制；v1.12.0 的 Google 用語鎖定、聊天室句尾笑聲處理、依音量調整的辨識門檻、誤聽詞建議、遊戲詞表 | [VocaLume](https://github.com/clark970417-eng/VocaLume)（Clark） | VocaLume Noncommercial License 1.0 |
+| 採用 Kotoba-Whisper / Haas-JA、暫定文字的 LocalAgreement、常用短句對照、內建直播用語、幻覺過濾、推論資源限制；v1.12.0 的 Google 用語鎖定、聊天室句尾笑聲處理、依音量調整的辨識門檻、誤聽詞建議、遊戲詞表；v1.25.0 的 Hy-MT3 提示詞與指令回吐過濾、短句不帶前文、術語比對不分全形半形、頻道專用術語 | [VocaLume](https://github.com/4yuying/VocaLume)（Clark） | VocaLume Noncommercial License 1.0 |

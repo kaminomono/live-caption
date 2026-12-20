@@ -91,7 +91,7 @@ async function offscreenHas(tabId) {
 
 // ---------- 字幕服務(Native Messaging 啟動器) ----------
 const NATIVE_HOST = 'com.livecaption.server';
-const SERVER_VERSION = '1.9.0';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
+const SERVER_VERSION = '1.9.2';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
 
 function nativeCmd(msg) {
   return new Promise(res => {
@@ -266,6 +266,45 @@ async function llamaStatus(force) {
   if (lcLlamaOwn(set) && set.llamaStepUrl) slots.push(await llamaSlotStatus(set, 2, force));
   return { ok: true, slots };
 }
+// 設定頁燈號(v1.25.1):整理用的模型、聊天室翻譯用的模型
+//   c:g 綠 執行中 / y 黃 載入中或用到時才載入 / r 紅 沒有執行 / '' 灰 不需要啟動或沒有使用;t:說明
+async function extraLights() {
+  const set = await lcLoad();
+  const apiName = s => set.apiProvider === 'claude' ? s.apiModelClaude : set.apiProvider === 'gemini' ? s.apiModelGemini : s.apiModelOpenai;
+  const out = {};
+  // 整理
+  if (set.sumAi === 'api') out.sum = { c: '', t: `整理用雲端 API(${apiName(sumSet(set)) || '未選模型'}),不需要啟動` };
+  else {
+    const s = sumSet(set), h = await llamaHealth(s), port = llamaPort(s);
+    const own = lcLlamaOwn(set);
+    if (set.llamaSumUrl && set.llamaSumSlot === 3)
+      out.sum = h === 'ok' ? { c: 'g', t: `整理用的本機 AI 執行中(另外啟動,連接埠 ${port})` }
+        : h === 'loading' ? { c: 'y', t: `整理用的本機 AI 載入中(連接埠 ${port})` }
+        : { c: 'y', t: `整理用的本機 AI 未執行;按「開始整理」時才啟動(連接埠 ${port})` };
+    else if (set.llamaSumUrl)
+      out.sum = { c: 'y', t: `整理時會暫時把連接埠 ${port} 換成整理用的模型(${set.sumFile}),整理完下次開始字幕時換回` };
+    else
+      out.sum = h === 'ok' ? { c: 'g', t: `整理用的本機 AI 執行中(連接埠 ${port},跟${s.slot === 2 || port !== llamaPort(set) ? '斷句 / 校正' : '翻譯'}共用)` }
+        : h === 'loading' ? { c: 'y', t: `整理用的本機 AI 載入中(連接埠 ${port})` }
+        : own ? { c: 'y', t: `整理用的本機 AI 未執行;按「開始整理」時才啟動(連接埠 ${port})` }
+        : { c: 'r', t: `整理用的本機 AI 沒有執行(${s.llamaUrl})` };
+  }
+  // 聊天室翻譯
+  if (!set.chatTr) out.chat = { c: '', t: '聊天室翻譯關閉' };
+  else {
+    const cs = chatSet(set);
+    if (cs.engine === 'api') out.chat = { c: '', t: `聊天室用雲端 API(${apiName(cs) || '未選模型'}),不需要啟動` };
+    else if (cs.engine !== 'llama') out.chat = { c: '', t: `聊天室用 ${cs.engine === 'deepl' ? 'DeepL' : 'Google 翻譯'},不需要啟動` };
+    else {
+      const h = await llamaHealth(cs), port = llamaPort(cs);
+      const ours = cs.slot === 2 || cs.llamaUrl === set.llamaUrl;
+      out.chat = h === 'ok' ? { c: 'g', t: `聊天室用的本機 AI 執行中(連接埠 ${port}${cs.llamaModel ? ',' + cs.llamaModel : ''})` }
+        : h === 'loading' ? { c: 'y', t: `聊天室用的本機 AI 載入中(連接埠 ${port})` }
+        : { c: 'r', t: `聊天室用的本機 AI 未執行(連接埠 ${port})` + (ours && set.llamaAutoStart ? ';開始字幕時會自動啟動' : '') };
+    }
+  }
+  return { ok: true, ...out };
+}
 // 只啟動 / 關閉其中一個(設定頁每一列的按鈕)
 async function llamaSlotStart(slot) {
   const set = await lcLoad();
@@ -331,6 +370,7 @@ async function start(tabId) {
   await chrome.storage.session.set({ ['hist_' + tabId]: [] });
   await setState({ tabId, status: 'connecting', mode: 'audio', text: '連線字幕服務中…', startedAt: Date.now(), title: tab.title || '' });
   archBegin(tabId, tab.url, tab.title || '', set);
+  detectChannel(tabId, tab.url || '');   // 頻道專用術語用(不等待)
   chrome.alarms.clear('llamaIdle');
   if (llamaWanted(set) || stepWanted(set)) ensureAllLlama(set);     // 不等待:字幕先開始,載入完成前依設定改用 Google 或稍候
   // YouTube 影片(非直播)有字幕:只翻譯字幕,不擷取音訊、不跑 Whisper
@@ -488,6 +528,16 @@ chrome.storage.session.get('lcGlossary').then(r => { if (r.lcGlossary) glossary 
 // PLaMo 的語言代碼(Whisper 的 zh 已轉繁體,當成 zh-hant)
 const PLAMO_LANG = { 'zh-TW': 'zh-hant', 'zh-CN': 'zh-hans', zh: 'zh-hant', yue: 'zh-hant', ja: 'ja', en: 'en', ko: 'ko' };
 const HY_LANG = { 'zh-TW': '繁体中文', 'zh-CN': '中文', ja: '日语', en: '英语', ko: '韩语' };
+const HYMT3 = /hy-?mt-?3/i;
+// Hy-MT3 偶爾把指令也輸出:拿掉看起來像指令的行與模板記號;全部都是指令就當失敗
+const HYMT_ECHO = /^(?:参考下面的翻译|參考下面的翻譯|[将將]以下.{0,16}文本翻[译譯]|只[输輸]出[译譯]文|保留原意|reference the following translations|translate the following text|output only the translation)/i;
+function hymtClean(tr) {
+  const lines = String(tr || '').replace(/<\|hy_[^|]*\|>/g, '').split('\n')
+    .map(l => l.replace(/^\s*(?:translation|[译譯]文|翻[译譯])\s*[:：]\s*/i, '').trim())
+    .filter(l => l && !HYMT_ECHO.test(l) && !/\S+ 翻[译譯]成 \S+$/.test(l));
+  if (!lines.length) throw new Error('Hy-MT3 只回了指令,沒有譯文');
+  return lines.join('\n');
+}
 const EN_LANG = { 'zh-TW': 'Traditional Chinese', 'zh-CN': 'Chinese', ja: 'Japanese', en: 'English', ko: 'Korean' };
 const SAKURA_SYS = '你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，并联系上下文正确使用人称代词，注意不要混淆使役态和被动态的主语和宾语，不要擅自添加原文中没有的特殊符号，也不要擅自增加或减少换行。';
 
@@ -495,13 +545,85 @@ const SAKURA_SYS = '你是一个视觉小说翻译模型，可以通顺地使用
 // 內建直播用語 + 遊戲詞表,長的在前(歌枠 命中就不再算 枠)
 const BUILTIN_BY_LEN = [...LC_BUILTIN_TERMS, ...LC_GAME_TERMS.map(([s, d]) => [s, d, ''])].sort((a, b) => b[0].length - a[0].length);
 
+// ---------- 術語比對(v1.25.0,參考 VocaLume 4.7.2):大小寫、全形半形、半形片假名視為相同;網址不比對 ----------
+const gNorm = s => String(s || '').normalize('NFKC').toLowerCase();
+const URL_RE = /https?:\/\/\S+|www\.\S+/gi;
+const noUrl = s => String(s || '').replace(URL_RE, ' ');
+// 只換掉「寬度不同」的字(半形片假名 → 全形、全形英數 → 半形),送 Google 前用,其他字不動
+const normWidth = s => String(s || '').replace(/[\uFF61-\uFF9F]+/g, m => m.normalize('NFKC'))
+  .replace(/[\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+
+// ---------- 頻道專用術語(v1.25.0):術語表裡 [頻道 名稱|@handle] 之後的術語只用在那個頻道,並優先於一般術語 ----------
+let curChan = { tabId: 0, site: '', names: [], ids: [], keys: [] };   // keys = names + ids(快取鍵、舊格式比對用)
+const chanId = s => gNorm(s).replace(/^@/, '');
+// v1.25.1:平台 + 頻道名稱 + @handle / 頻道 ID 分開記
+//   YouTube:頁面的頻道名稱、@handle(網址或頻道連結)、頻道 ID(UC…);Twitch / TwitCasting:網址裡的帳號;其他:網域
+async function detectChannel(tabId, url) {
+  let site = '', ids = [], names = [];
+  try {
+    const u = new URL(url), p = u.pathname.split('/').filter(Boolean);
+    if (/(^|\.)youtube\.com$/.test(u.hostname)) { site = 'youtube'; if (p[0] && p[0].startsWith('@')) ids.push(p[0]); if (p[0] === 'channel' && p[1]) ids.push(p[1]); }
+    else if (/(^|\.)twitch\.tv$/.test(u.hostname)) { site = 'twitch'; if (p[0] && p[0] !== 'videos') ids.push(p[0]); }
+    else if (/(^|\.)twitcasting\.tv$/.test(u.hostname)) { site = 'twitcasting'; if (p[0]) ids.push(p[0]); }
+    else { site = 'other'; names.push(u.hostname.replace(/^www\./, '')); }
+  } catch {}
+  const set = (n, i) => {
+    curChan = { tabId, site, names: [...new Set(n.filter(Boolean).map(gNorm))], ids: [...new Set(i.filter(Boolean).map(chanId))] };
+    curChan.keys = [...curChan.names, ...curChan.ids];
+  };
+  set(names, ids);
+  if (!/youtube\.com\/(watch|live)|twitch\.tv\/videos/.test(url)) return;
+  // YouTube(和 Twitch 回放)要讀頁面;還沒載入完成時再試幾次
+  for (let i = 0; i < 6 && curChan.tabId === tabId; i++) {
+    const r = await chrome.scripting.executeScript({ target: { tabId }, func: () => {
+      const q = s => document.querySelector(s);
+      const a = q('ytd-watch-metadata ytd-channel-name a') || q('#owner #channel-name a') || q('ytd-video-owner-renderer #channel-name a');
+      const href = (a && a.getAttribute('href')) || '';
+      const h = href.match(/\/(@[^/?#]+)/), c = href.match(/\/channel\/(UC[\w-]+)/);
+      const cid = q('meta[itemprop="channelId"]')?.getAttribute('content') || (c && c[1]) || '';
+      const tw = q('h1.tw-title');
+      return { names: [a && a.textContent.trim(), tw && tw.textContent.trim()].filter(Boolean), ids: [h && decodeURIComponent(h[1]), cid].filter(Boolean) };
+    } }).catch(() => null);
+    const got = r && r[0] && r[0].result;
+    if (got && (got.names.length || got.ids.length) && curChan.tabId === tabId) { set([...curChan.names, ...got.names], [...curChan.ids, ...got.ids]); return; }
+    await new Promise(res => setTimeout(res, 2500));
+  }
+}
+// 術語的頻道條件:{site, name, id}(v1.25.1);平台不同就不用;有填 ID 就比 ID,有填名稱就比名稱(部分符合即可);
+// 都沒填 = 這個平台的所有頻道。舊格式(名稱陣列)比對名稱與 ID
+function chanHit(ch) {
+  if (Array.isArray(ch)) return ch.some(n => { const x = chanId(n); return x.length >= 2 && curChan.keys.some(y => y === x || (x.length >= 3 && y.includes(x))); });
+  if (!ch) return false;
+  if (ch.site && ch.site !== curChan.site) return false;
+  const id = chanId(ch.id || ''), nm = gNorm(ch.name || '');
+  if (!id && !nm) return !!ch.site;
+  if (id && curChan.ids.includes(id)) return true;
+  return nm.length >= 2 && curChan.names.some(y => y === nm || y.includes(nm) || (y.length >= 3 && nm.includes(y)));
+}
+// 目前要用的使用者術語:這個頻道的專用術語在前(同原文時取代一般術語),其他頻道的不用
+let termsMemo = { g: null, k: '', list: [] };
+function activeTerms() {
+  const k = curChan.site + ':' + curChan.keys.join('|');
+  if (termsMemo.g === glossary && termsMemo.k === k) return termsMemo.list;
+  const mine = [], all = [];
+  for (const t of glossary.terms || []) {
+    if (!t.ch || (Array.isArray(t.ch) && !t.ch.length)) all.push(t);
+    else if (chanHit(t.ch)) mine.push(t);
+  }
+  const seen = new Set(mine.map(t => gNorm(t.src)));
+  const list = [...mine, ...all.filter(t => !seen.has(gNorm(t.src)))];
+  termsMemo = { g: glossary, k, list };
+  return list;
+}
+
 function hitTerms(text, set, lang) {
   // 只帶入這一句實際出現的術語,提示詞才不會越來越長;使用者術語優先,內建直播用語補在後面
-  const out = set.useGlossary ? glossary.terms.filter(t => t.src && text.includes(t.src)) : [];
+  const nt = gNorm(noUrl(text));
+  const out = set.useGlossary ? activeTerms().filter(t => t.src && nt.includes(gNorm(t.src))) : [];
   if (set.builtinGlossary && (lang === 'ja' || (!lang && set.language === 'ja')) && set.targetLang === 'zh-TW') {
     for (const [src, dst, note] of BUILTIN_BY_LEN) {
       // 較長的詞已命中時略過其中的短詞(例:歌枠 命中就不再加 枠)
-      if (text.includes(src) && !out.some(t => t.src === src || t.src.includes(src))) out.push({ src, dst, note });
+      if (nt.includes(gNorm(src)) && !out.some(t => t.src === src || t.src.includes(src))) out.push({ src, dst, note });
     }
   }
   return out.slice(0, 20);
@@ -515,11 +637,12 @@ const KATA = /[\p{Script=Katakana}ー]/u;
 const HAISHIN_NOT_LIVE = /(?:メール|メルマガ|ニュース|データ|情報|電力|ガス|動画|音楽|映像|番組|楽曲|コンテンツ|新曲|アップデート)配信/u;
 
 function lockTerms(text, set, lang) {
+  text = normWidth(text);   // 半形片假名、全形英數先換成一般寫法,術語才比對得到
   const ja = lang === 'ja' || (!lang && /[\u3040-\u30ff]/.test(text));
   const cand = [];
   // 使用者術語表、已知專有名詞(保留原文)優先,內建用語只用在 日文 → 繁中
   if (set.useGlossary) {
-    for (const t of glossary.terms) if (t.src && t.dst) cand.push([t.src, t.dst, 2]);
+    for (const t of activeTerms()) if (t.src && t.dst) cand.push([normWidth(t.src), t.dst, 2]);
     for (const n of glossary.names) if (n && n.length >= 2) cand.push([n, n, 2]);
   }
   if (set.builtinGlossary && ja && set.targetLang === 'zh-TW') {
@@ -532,10 +655,14 @@ function lockTerms(text, set, lang) {
   // 長的優先,同長度時使用者的優先
   cand.sort((a, b) => b[0].length - a[0].length || b[2] - a[2]);
   const spans = [];
-  for (const [src, dst] of cand) {
-    for (let at = text.indexOf(src); at >= 0; at = text.indexOf(src, at + 1)) {
+  // 英文不分大小寫(小寫後長度不變時才用);網址裡的字不鎖定
+  const lt = text.toLowerCase().length === text.length ? text.toLowerCase() : text;
+  const urls = [...text.matchAll(URL_RE)].map(m => ({ start: m.index, end: m.index + m[0].length }));
+  for (const [src0, dst] of cand) {
+    const src = lt === text ? src0 : src0.toLowerCase();
+    for (let at = lt.indexOf(src); at >= 0; at = lt.indexOf(src, at + 1)) {
       const end = at + src.length;
-      if (spans.some(s => at < s.end && end > s.start)) continue;
+      if (spans.some(s => at < s.end && end > s.start) || urls.some(s => at < s.end && end > s.start)) continue;
       // 片假名詞不能切在別的片假名字中間(エペ 不能命中 ヘッショ…之類較長的字)
       if (KATA.test(src[0]) && KATA.test(text[at - 1] || '')) continue;
       if (KATA.test(src[src.length - 1]) && KATA.test(text[end] || '')) continue;
@@ -587,9 +714,28 @@ async function googleLocked(text, set, lang) {
 }
 
 // 依預設組出 messages 與推論參數(格式依各模型官方說明)
+// 前文:短回答(「大丈夫」「まだ」這類)容易被上一句帶偏、把上一句也翻進來(v1.25.0,參考 VocaLume 4.7.1):
+//   6 個字以內不帶前文,15 個字以內只帶 1 句
+function ctxFor(text, set) {
+  let n = Math.max(0, set.llamaContext | 0);
+  const len = String(text || '').replace(/[\s\p{P}\p{S}]/gu, '').length;
+  if (len <= 6) n = 0; else if (len <= 15) n = Math.min(n, 1);
+  return n ? ctxLines.slice(-n) : [];   // slice(-0) 會取全部,0 句要明確給空陣列
+}
+// 譯文開頭或結尾整句重複了前一兩句的譯文 → 拿掉(模型把前文也翻進來)
+function dropPrevEcho(tr) {
+  let t = String(tr || '');
+  for (const p of ctxLines.slice(-2).reverse()) {
+    const q = String(p.tr || '').trim();
+    if (q.length < 4 || t.length <= q.length + 1) continue;
+    if (t.startsWith(q)) t = t.slice(q.length).replace(/^[\s,，、。.!！?？]+/, '');
+    else if (t.endsWith(q)) t = t.slice(0, -q.length).replace(/[\s,，、]+$/, '');
+  }
+  return t.trim() || tr;
+}
+
 function buildPrompt(text, lang, set) {
-  const n = Math.max(0, set.llamaContext | 0);
-  const prev = n ? ctxLines.slice(-n) : [];   // slice(-0) 會取全部,0 句要明確給空陣列
+  const prev = ctxFor(text, set);
   const terms = hitTerms(text, set, lang);
   const tl = set.targetLang;
 
@@ -604,6 +750,23 @@ function buildPrompt(text, lang, set) {
     if (tl === 'ja') kwargs.form = 'plain';
     return { messages: msgs, kwargs, stop: ['<|plamo:tag|>', '<|plamo:bos|>'],
              params: { temperature: 0, presence_penalty: 0, frequency_penalty: 0 } };
+  }
+
+  if (set.llamaPreset === 'hymt' && HYMT3.test(set.llamaModel || '')) {
+    // Hy-MT3(v1.25.0,依騰訊官方格式,參考 VocaLume 4.7.2):不帶前文(小模型會把上一句也翻進來)、
+    // 術語最多 8 個、要求保留否定 / 數字 / 語氣、不補完沒講完的句子;輸出再過濾回吐的指令
+    const zh = tl.startsWith('zh') || lang === 'zh' || lang === 'yue';
+    const u = [];
+    const ts = terms.slice(0, 8);
+    if (ts.length) u.push(zh ? '参考下面的翻译：' : 'Reference the following translations:',
+      ...ts.map(t => zh ? `${t.src} 翻译成 ${t.dst}` : `${t.src} translates to ${t.dst}`), '');
+    const tgt = tl === 'zh-TW' ? '台湾繁体中文' : (HY_LANG[tl] || tl);
+    const src = HY_LANG[lang] || (lang === 'zh' ? '中文' : '');
+    u.push(zh ? `将以下${src}文本翻译为${tgt}。保留原意、否定、数字和语气，不补全未完句。只输出译文，不要额外解释：`
+              : `Translate the following text${EN_LANG[lang] ? ' from ' + EN_LANG[lang] : ''} into ${EN_LANG[tl] || tl}. Preserve negation, numbers and unfinished phrases. Output only the translation without any explanation:`,
+      '', text);
+    return { messages: [{ role: 'user', content: u.join('\n') }], hymt3: true,
+             params: { temperature: 0.7, top_p: 0.6, top_k: 20, repeat_penalty: 1.05, presence_penalty: 0 } };
   }
 
   if (set.llamaPreset === 'hymt') {
@@ -636,7 +799,7 @@ function buildPrompt(text, lang, set) {
 
   if (set.llamaPreset === 'correct') {
     // 校正+翻譯:通用模型修正語音辨識錯字,同時翻譯;輸出 JSON
-    const names = set.useGlossary ? [...new Set([...glossary.names, ...glossary.terms.map(t => t.src)])].slice(0, 80) : [];
+    const names = set.useGlossary ? [...new Set([...glossary.names, ...activeTerms().map(t => t.src)])].slice(0, 80) : [];
     const sys = '你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n'
       + '1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n'
       + `2. tr:把修正後的句子翻譯成自然口語的${HY_LANG[tl] === '繁体中文' ? '台灣繁體中文' : (EN_LANG[tl] || tl)}。` + (set.llamaPrompt ? '\n翻譯風格補充:' + set.llamaPrompt : '') + '\n'
@@ -725,6 +888,7 @@ async function llamaTranslate(text, lang, set) {
   if (set.llamaPreset === 'sakura' && lang && lang !== 'ja') throw new Error('Sakura 只支援日文原文');
   const p = buildPrompt(text, lang, set);
   const r = parseLLM(await llamaCall(p, set), p, text);
+  if (p.hymt3 && r.tr) r.tr = hymtClean(r.tr);
   // Sakura 一律輸出簡體,不論後處理開關都要轉
   if (set.llamaPreset === 'sakura' && set.targetLang === 'zh-TW' && !set.s2tPost) r.tr = await toTrad(r.tr, set);
   return r;
@@ -836,8 +1000,7 @@ async function deeplTranslate(text, lang, set) {
   const host = set.deeplKey.trim().endsWith(':fx') ? 'api-free.deepl.com' : 'api.deepl.com';   // 免費版金鑰結尾為 :fx
   const body = { text: [text], target_lang: DEEPL_TL[set.targetLang] || set.targetLang.toUpperCase() };
   if (lang && lang !== 'yue') body.source_lang = lang.toUpperCase();
-  const n = Math.max(0, set.llamaContext | 0);
-  const prev = (n ? ctxLines.slice(-n) : []).map(c => c.src).join('\n');
+  const prev = ctxFor(text, set).map(c => c.src).join('\n');
   if (prev) body.context = prev;   // 前文只當參考,不翻譯也不計費
   const j = await fetchJSON(`https://${host}/v2/translate`, {
     method: 'POST',
@@ -857,7 +1020,8 @@ const CACHE_MAX = 300;
 chrome.storage.onChanged.addListener(() => trCache.clear());
 function cacheKey(text, lang, set) {
   const preset = set.engine === 'api' ? set.apiProvider + set.apiPreset : set.engine === 'llama' ? set.llamaModel + set.llamaPreset : '';
-  return [set.engine, preset, set.targetLang, lang, text].join('|');
+  // 頻道專用術語不同時譯文可能不同(v1.25.0)
+  return [set.engine, preset, set.targetLang, lang, curChan.site + ':' + curChan.keys.join(','), text].join('|');
 }
 
 let capBusy = 0;   // 字幕翻譯進行中的數量;聊天室翻譯用同一引擎時會讓字幕先翻
@@ -897,6 +1061,7 @@ async function translateUncached(text, lang, set) {
   if (fn) {
     try {
       const r = await fn(text, lang, set);
+      if (r.tr && fn !== deeplTranslate) r.tr = dropPrevEcho(r.tr);
       if (same && set.skipSameLang) r.tr = '';      // 同語言只做校正
       // 簡轉繁 + 台灣用語(需字幕服務的 OpenCC;服務沒開就維持原文字)
       if (set.s2tPost && set.targetLang === 'zh-TW') {
@@ -980,13 +1145,19 @@ async function sumInfo() {
   const ctx = ai === 'llama' && own ? (boost || Number(set.llamaCtx) || 4096) : 0;
   // 一段最多幾個字:自訂 > 雲端 3 萬字 > 本機依 context 推算(日文約 1 字 1 token,留 2600 給指示與輸出)
   const chunk = Number(set.sumChunk) > 0 ? Number(set.sumChunk)
-    : ai === 'api' ? 30000 : ctx ? Math.max(1200, Math.floor((ctx - 2600) * 0.8)) : 3000;
+    : ai === 'api' ? 30000 : ctx ? Math.max(1200, Math.floor((ctx - 2600) * 0.8)) : 3000;   // 上限;實際每段大小再依詳細程度(整理頁)
   const label = ai === 'api' ? `雲端 API(${set.apiProvider === 'claude' ? s.apiModelClaude : set.apiProvider === 'gemini' ? s.apiModelGemini : s.apiModelOpenai})`
     : own ? `本機 AI(${file}${ctx ? ',context ' + ctx : ''}${set.llamaSumUrl ? (set.llamaSumSlot === 3 ? ',另外啟動在連接埠 ' + llamaPort({ llamaUrl: set.llamaSumUrl })
       : ',暫時換掉連接埠 ' + llamaPort({ llamaUrl: set.llamaSumUrl }) + ' 的模型') : ''})`
     : `本機 AI(${s.llamaUrl}${s.llamaModel ? ',' + s.llamaModel : ''})`;
+  // 提示詞(v1.23.0):model 給整理頁依模型大小自動選預設
+  const model = ai === 'api' ? (set.apiProvider === 'claude' ? s.apiModelClaude : set.apiProvider === 'gemini' ? s.apiModelGemini : s.apiModelOpenai)
+    : own ? file : s.llamaModel || '';
   return { ok: true, ai, own, busy, pure, boost, ctx, chunk, label, swapBlocked, names: knownNames({ ...set, useGlossary: true }),
-           terms: (glossary.terms || []).map(t => t.src), targetLang: set.targetLang, language: set.language };
+           terms: (glossary.terms || []).map(t => t.src), targetLang: set.targetLang, language: set.language,
+           model, userChunk: Number(set.sumChunk) > 0, sumPreset: set.sumPreset || 'auto', sumDetail: set.sumDetail || 'standard',
+           sumExtra: set.sumExtra || '', sumLayout: set.sumLayout || 'full',
+           sumPMap: set.sumPMap || '', sumPOverview: set.sumPOverview || '', sumPThemes: set.sumPThemes || '' };
 }
 async function sumPrepare() {
   const set = await lcLoad();
@@ -1108,6 +1279,11 @@ async function archChannel(a) {
 }
 // 標題去掉通知數「(1) 」與「 - YouTube」等網站名稱
 const archTitle = t => String(t || '').replace(/^\(\d+\)\s*/, '').replace(/\s*[-|]\s*(YouTube|Twitch|TwitCasting|ツイキャス)\s*$/, '').trim();
+
+// 字幕分頁換網址:重新判斷頻道(頻道專用術語,v1.25.0)
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (info.url && tabId === curChan.tabId && (state.status === 'running' || state.status === 'connecting')) detectChannel(tabId, info.url);
+});
 
 // 同一個分頁換到別的影片 / 頻道(YouTube 換頁不會重新載入):這一場先存起來,之後的字幕存到新網址的資料夾
 chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
@@ -1265,7 +1441,7 @@ function trMergeable(set, ai, s) {
 }
 
 function knownNames(set) {
-  return set.useGlossary ? [...new Set([...glossary.names, ...glossary.terms.map(t => t.src)])].slice(0, 80) : [];
+  return set.useGlossary ? [...new Set([...glossary.names, ...activeTerms().map(t => t.src)])].slice(0, 80) : [];
 }
 function prevLines(set) {
   const n = Math.max(0, set.llamaContext | 0);
@@ -2053,6 +2229,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       .then(list => reply({ ok: true, list }), e => reply({ ok: false, error: e.message }));
     return true;
   }
+  if (m.type === 'extraLights') { extraLights().then(reply, e => reply({ ok: false, error: e.message })); return true; }
   if (m.type === 'llamaStatus') { llamaStatus(!!m.force).then(reply, e => reply({ ok: false, error: e.message })); return true; }
   if (m.type === 'llamaStart' && m.slot) { llamaSlotStart(Number(m.slot)).then(reply); return true; }
   if (m.type === 'llamaStop' && m.slot) { llamaSlotStop(Number(m.slot)).then(reply); return true; }

@@ -117,6 +117,14 @@ const LC_DEFAULTS = {
   sumBoost: true,            // 內建啟動:整理時用較大的 context 重新載入(字幕進行中不會)
   sumBoostCtx: 32768,
   sumChunk: 0,               // 每段最多幾個字(0 = 自動:雲端 3 萬字,本機依 context 推算)
+  sumDetail: 'standard',     // 詳細程度:brief 簡短 / standard 標準 / detailed 詳細(每段大小與輸出量,v1.23.0)
+  sumPreset: 'auto',         // 提示詞預設:auto 依模型自動 / small 小型本機 / medium 中大型本機 / cloud 雲端
+  sumExtra: '',              // 補充要求(接在提示詞後面)
+  sumLayout: 'full',         // 結構:full 完整版(整體摘要、內容時間軸、主題分析、整體觀察)/ compact 精簡版(v1.24.0)
+  // 進階:自訂提示詞(空白 = 用預設;v1.24.0 結構改變,v1.23.0 的 sumPromptMap / sumPromptReduce 不再使用)
+  sumPMap: '',               // 分段整理(內容時間軸)
+  sumPOverview: '',          // 整體摘要
+  sumPThemes: '',            // 主題分析與整體觀察(完整版)
   // 字幕樣式
   layout: 'combined',        // combined 原文與譯文同一框 / split 各自一個懸浮框
   fontFamily: '',            // 空白 = 預設(Noto Sans TC / 微軟正黑體)

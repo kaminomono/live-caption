@@ -12,7 +12,7 @@ FW_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "
 MODEL_DIR = os.path.join(FW_DIR, "models")
 DICT_DIR = os.path.join(FW_DIR, "dicts")
 CONFIG_PATH = os.path.join(HERE, "server_config.json")
-SERVER_VERSION = "1.9.0"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
+SERVER_VERSION = "1.9.2"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
 SR = 16000
 
 DEFAULT_CONFIG = {
@@ -209,12 +209,36 @@ def apply_dict(text, rules):
     return text
 
 
+CH_HEAD = re.compile(r"^\[\s*(?:頻道|频道|channel)\s*[:：]?\s*(.*?)\s*\]$", re.I)
+CH_SITE = {"youtube": "youtube", "twitch": "twitch", "twitcasting": "twitcasting", "其他": "other", "other": "other",
+           "全部": "", "all": ""}
+
+
+def parse_channel(head):
+    """[頻道 平台|名稱|@handle 或 ID](v1.25.1)→ dict(site, name, id);也接受 v1.25.0 的 [頻道 名稱|@handle]"""
+    parts = [x.strip() for x in re.split(r"[|｜]", head)]
+    site = ""
+    if parts and parts[0].lower() in CH_SITE:
+        site = CH_SITE[parts.pop(0).lower()]
+        name, cid = (parts + ["", ""])[:2]
+    else:   # 舊格式:名稱與 @handle 混在一起
+        name = next((x for x in parts if x and not x.startswith("@") and not re.fullmatch(r"UC[\w-]{20,}", x)), "")
+        cid = next((x for x in parts if x.startswith("@") or re.fullmatch(r"UC[\w-]{20,}", x)), "")
+    return dict(site=site, name=name, id=cid) if (site or name or cid) else None
+
+
 def parse_terms(text):
     # 翻譯術語表:每行「原文 => 譯名 #備註」(也接受 原文->譯名);# 開頭為註解
-    out = []
+    # v1.25.0:[頻道 …] 之後的術語只用在那個頻道(擴充功能依目前頻道挑選,優先於一般術語);[全部] 或 [頻道] 回到一般術語
+    # v1.25.1:[頻道 平台|名稱|@handle 或頻道 ID](平台:YouTube / Twitch / TwitCasting / 其他 / 全部)
+    out, ch = [], None
     for ln in (text or "").splitlines():
         ln = ln.strip()
         if not ln or ln.startswith("#"):
+            continue
+        m = CH_HEAD.match(ln)
+        if m or ln in ("[全部]", "[all]"):
+            ch = parse_channel(m.group(1)) if m else None
             continue
         note = ""
         if " #" in ln:
@@ -224,7 +248,10 @@ def parse_terms(text):
             continue
         a, b = (x.strip() for x in ln.split(sep, 1))
         if a and b:
-            out.append(dict(src=a, dst=b, note=note.strip()))
+            t = dict(src=a, dst=b, note=note.strip())
+            if ch:
+                t["ch"] = dict(ch)
+            out.append(t)
     return out
 
 

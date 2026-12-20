@@ -40,6 +40,7 @@ async function search() {
   if (!r || !r.ok) { $('msg').className = 'bad'; $('msg').textContent = '搜尋失敗:' + ((r && r.error) || NO_BG); return; }
   $('root').textContent = '存檔資料夾:' + r.root;
   last = r.items;
+  picked = new Set();
   $('msg').textContent = r.total ? `找到 ${r.total} 場` + (r.more ? `,只顯示最新 ${r.items.length} 場(請加條件縮小範圍)` : '')
     : (raw || args.site || args.from || args.to ? '沒有符合的場次' + (args.full ? '' : '(可以勾「也搜尋字幕內容」再試)') : '還沒有存檔');
   render(args.url ? [] : String(args.q || '').split(/\s+/).filter(Boolean).map(norm));
@@ -48,8 +49,14 @@ async function search() {
 function render(toks) {
   const tb = $('tbl').querySelector('tbody');
   tb.textContent = '';
+  const { g, kind } = mergeGroups(last);   // 同一場的分組(v1.25.0,arch-merge.js)
+  const size = {}; g.forEach(x => { if (x >= 0) size[x] = (size[x] || 0) + 1; });
   last.forEach((it, i) => {
     const tr = document.createElement('tr');
+    if (g[i] >= 0 && g[i] % 2) tr.className = 'g-odd';
+    const grp = g[i] < 0 ? '' : kind[g[i]] === 'yt'
+      ? `<div class="grp yt" title="同一個影片 ID">🔗 同一部影片(共 ${size[g[i]]} 段)<button data-a="grp" data-g="${g[i]}" style="margin-left:6px;padding:1px 6px">勾選這幾段</button></div>`
+      : `<div class="grp near" title="同頻道、前後相隔 30 分鐘內">⏱ 可能是同一場(共 ${size[g[i]]} 段,請自己判斷)<button data-a="grp" data-g="${g[i]}" style="margin-left:6px;padding:1px 6px">勾選這幾段</button></div>`;
     const title = it.title || '(沒有標題)';
     const sub = [it.channel, it.rel.join('/')].filter(Boolean).join(' · ');
     let hits = '';
@@ -58,10 +65,10 @@ function render(toks) {
       hits = '<ul class="hits">' + it.hits.map(h => `<li><span class="tm">${h.vt ? '▶ ' + hms(h.start) : h.t ? hms((h.t - t0) / 1000) : ''}</span>`
         + mark(h.text, toks) + (h.tr ? ` <span class="muted">/ ${mark(h.tr, toks)}</span>` : '') + '</li>').join('') + '</ul>';
     }
-    tr.innerHTML = `<td class="when">${when(it.startedAt)}</td>`
+    tr.innerHTML = `<td class="sel"><input type="checkbox" data-i="${i}"${picked.has(i) ? ' checked' : ''}></td><td class="when">${when(it.startedAt)}</td>`
       + `<td class="site site-${it.site}">${SITE[it.site] || it.site}</td>`
       + `<td class="title">${it.url ? `<a href="${esc(it.url)}" target="_blank">${mark(title, toks)}</a>` : mark(title, toks)}`
-      + `<div class="sub">${mark(sub, toks)}${it.mode === 'cc' ? ' · 影片字幕模式' : ''}</div>${hits}</td>`
+      + `<div class="sub">${mark(sub, toks)}${it.mode === 'cc' ? ' · 影片字幕模式' : ''}</div>${grp}${hits}</td>`
       + `<td>${it.lines}${it.summary ? '<div class="done">✓ 已整理</div>' : ''}</td>`
       + `<td class="act"><button data-a="sum" data-i="${i}">整理</button>`
       + (it.summary ? `<button data-a="saved" data-i="${i}">看整理結果</button>` : '')
@@ -69,11 +76,43 @@ function render(toks) {
       + `<button data-a="dir" data-i="${i}">資料夾</button><button class="danger" data-a="del" data-i="${i}">刪除</button></td>`;
     tb.appendChild(tr);
   });
+  window.__groups = g;
+  mergeBar();
 }
+
+// ---------- 合併整理(v1.25.0) ----------
+let picked = new Set();
+function mergeBar() {
+  const n = picked.size;
+  $('mergeBar').style.display = n ? 'block' : 'none';
+  const its = [...picked].map(i => last[i]).filter(Boolean);
+  const folders = new Set(its.map(relKey));
+  $('mergeInfo').textContent = `已勾選 ${n} 場` + (n < 2 ? '(至少勾 2 場才能合併)' : '')
+    + (folders.size > 1 ? ';注意:勾到不同頻道 / 影片的場次' : '');
+  $('mergeGo').disabled = n < 2;
+}
+$('tbl').addEventListener('change', e => {
+  const c = e.target.closest('input[type=checkbox][data-i]');
+  if (!c) return;
+  if (c.checked) picked.add(Number(c.dataset.i)); else picked.delete(Number(c.dataset.i));
+  mergeBar();
+});
+$('mergeClear').onclick = () => { picked.clear(); document.querySelectorAll('#tbl input[data-i]').forEach(c => c.checked = false); mergeBar(); };
+$('mergeGo').onclick = () => {
+  const its = [...picked].map(i => last[i]).filter(Boolean).sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
+  if (its.length < 2) return;
+  const multi = JSON.stringify(its.map(it => [relKey(it), it.name]));
+  chrome.tabs.create({ url: chrome.runtime.getURL('summary.html?multi=' + encodeURIComponent(multi)) });
+};
 
 $('tbl').onclick = async e => {
   const b = e.target.closest('button');
   if (!b) return;
+  if (b.dataset.a === 'grp') {   // 勾選同一組的所有場次
+    (window.__groups || []).forEach((x, i) => { if (x === Number(b.dataset.g)) picked.add(i); });
+    document.querySelectorAll('#tbl input[data-i]').forEach(c => c.checked = picked.has(Number(c.dataset.i)));
+    return mergeBar();
+  }
   const it = last[b.dataset.i], a = b.dataset.a;
   const base = { rel: it.rel, name: it.name };
   const sumUrl = extra => chrome.runtime.getURL(`summary.html?arch=${encodeURIComponent(it.rel.join('/'))}&name=${encodeURIComponent(it.name)}${extra || ''}`);

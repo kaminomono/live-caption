@@ -20,7 +20,27 @@
   .hint { color: #888; font-size: 12px; margin: 2px 0 6px 160px; }
   .msg { font-size: 12px; color: #9ccc65; } .msg.bad { color: #ef5350; }
   .eng, .prov { display: none; } .eng.on, .prov.on { display: block; }
-  #saved { position: fixed; top: 10px; right: 16px; background: #2e7d32; padding: 4px 10px; border-radius: 3px; opacity: 0; transition: opacity .3s; z-index: 9; }
+  #saved { position: fixed; bottom: 16px; right: 16px; background: #2e7d32; padding: 4px 10px; border-radius: 3px; opacity: 0; transition: opacity .3s; z-index: 9; }
+  /* v1.25.0:上方列的存檔瀏覽、模型燈號、右上角更新;左側章節導覽 */
+  nav { align-items: center; padding-right: 12px; }
+  nav button.navlink { color: #aaa; }
+  nav button.navlink:hover, nav button[data-page]:hover { color: #fff; }
+  #lights { display: flex; gap: 14px; margin-left: 20px; font-size: 12px; color: #bbb; }
+  #lights .lt { cursor: pointer; white-space: nowrap; } #lights .lt:hover { color: #fff; }
+  #lights i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; background: #616161; vertical-align: 0; }
+  #lights i.g { background: #4caf50; box-shadow: 0 0 5px #4caf50; } #lights i.y { background: #fbc02d; } #lights i.r { background: #e53935; }
+  #updWrap { margin-left: auto; position: relative; }
+  #updBadge { padding: 6px 10px !important; border: 1px solid #333 !important; border-radius: 4px !important; font-size: 12px !important; }
+  #updBadge.new { color: #fff; background: #1565c0; border-color: #1565c0 !important; }
+  #updPanel { display: none; position: absolute; right: 0; top: 36px; width: 520px; max-height: 70vh; overflow: auto; background: #222; border: 1px solid #444;
+              border-radius: 6px; padding: 4px 14px 12px; box-shadow: 0 6px 20px #000a; }
+  #updPanel.on { display: block; } #updPanel h2 { margin-top: 10px; } #updPanel .hint { margin-left: 0; }
+  #updPanel .row > label:first-child { flex-basis: 90px; }
+  #toc { position: fixed; top: 64px; width: 170px; left: max(8px, calc(50% - 390px - 196px)); max-height: calc(100vh - 80px); overflow: auto; display: none; }
+  #toc a { display: block; padding: 5px 10px; color: #999; text-decoration: none; font-size: 13px; border-left: 2px solid #333; }
+  #toc a:hover { color: #fff; } #toc a.on { color: #fff; border-left-color: #42a5f5; background: #ffffff0a; }
+  @media (min-width: 1150px) { body.general #toc { display: block; } }
+  #general h2 { scroll-margin-top: 60px; }
 
   /* 修正字典 */
   #dicts { display: none; height: calc(100vh - 48px); padding: 0; }
@@ -61,7 +81,23 @@
   <h1>🎙 直播即時字幕</h1>
   <button data-page="general" class="on">一般設定</button>
   <button data-page="dicts">修正字典</button>
+  <button id="navArchive" class="navlink" title="在新分頁開啟存檔瀏覽">存檔瀏覽 ↗</button>
+  <div id="lights" title="點一下跳到對應的設定"></div>
+  <div id="updWrap"><button id="updBadge" class="navlink">檢查更新…</button>
+    <div id="updPanel">
+<h2>更新</h2>
+<div class="row"><label>檢查更新</label><input type="checkbox" id="updateCheck"><span class="hint" style="margin:0">每 6 小時檢查 GitHub 上是否有新版本,有的話在工具列選單提示(只提示,不會自動安裝)</span></div>
+<div class="row"><label></label>
+  <button id="updNow" class="gray">立即檢查</button>
+  <button id="updRunOpt" class="gray">執行更新</button>
+  <span id="updState" class="msg"></span>
+</div>
+<div id="updSkipRow" class="hint" style="display:none">已略過 v<span id="updSkipVer"></span>,有更新的版本時才會再提示 <button id="updUnskip" class="gray" style="padding:2px 8px">取消略過</button></div>
+<div id="updNotesOpt" class="hint" style="white-space:normal"></div>
+<div class="hint">更新方式:執行擴充功能資料夾裡的「更新.bat」(或按上方「執行更新」),完成後到 chrome://extensions 按 ↻ 重新載入。設定、修正字典與服務啟動器都會保留。</div>
+    </div></div>
 </nav>
+<aside id="toc"></aside>
 <div id="saved">已儲存</div>
 
 <!-- ==================== 一般設定 ==================== -->
@@ -78,17 +114,6 @@
 <div class="row"><label>閒置自動關閉 (分鐘)</label><input type="number" id="idleMin" min="0" max="240" step="1"><span class="hint" style="margin:0">停止字幕且沒有任何連線多久後關閉,釋放 VRAM;0 = 不關閉</span></div>
 <div class="row"><label>顯示服務視窗</label><input type="checkbox" id="showConsole"><span class="hint" style="margin:0">除錯用:自動啟動時顯示主控台視窗(否則輸出寫到 server.log)</span></div>
 <div class="row"><label>服務位址</label><input type="text" id="serverUrl"></div>
-
-<h2>更新</h2>
-<div class="row"><label>檢查更新</label><input type="checkbox" id="updateCheck"><span class="hint" style="margin:0">每 6 小時檢查 GitHub 上是否有新版本,有的話在工具列選單提示(只提示,不會自動安裝)</span></div>
-<div class="row"><label></label>
-  <button id="updNow" class="gray">立即檢查</button>
-  <button id="updRunOpt" class="gray">執行更新</button>
-  <span id="updState" class="msg"></span>
-</div>
-<div id="updSkipRow" class="hint" style="display:none">已略過 v<span id="updSkipVer"></span>,有更新的版本時才會再提示 <button id="updUnskip" class="gray" style="padding:2px 8px">取消略過</button></div>
-<div id="updNotesOpt" class="hint" style="white-space:normal"></div>
-<div class="hint">更新方式:執行擴充功能資料夾裡的「更新.bat」(或按上方「執行更新」),完成後到 chrome://extensions 按 ↻ 重新載入。設定、修正字典與服務啟動器都會保留。</div>
 
 <h2>轉錄</h2>
 <div class="row"><label>模型</label><select id="model"></select></div>
@@ -231,7 +256,7 @@ Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;�
 只有由擴充功能啟動的會在停止字幕「閒置自動關閉」分鐘後關閉,你自己開的不會被關;設為 0 則不自動關閉。</div>
 <div class="row"><label>提示詞預設</label><select id="llamaPreset">
   <option value="generic">通用模型(Qwen、Gemma 等)</option>
-  <option value="hymt">騰訊 HY-MT 翻譯模型</option>
+  <option value="hymt">騰訊 HY-MT 翻譯模型(HY-MT1.5 / Hy-MT3)</option>
   <option value="sakura">Sakura-GalTransl(日→中)</option>
   <option value="plamo">PLaMo 3 Translate</option>
   <option value="correct">校正+翻譯(通用模型,修正 Whisper 錯字)</option>
@@ -288,6 +313,8 @@ Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;�
 <div class="row"><label>內建直播用語</label><input type="checkbox" id="builtinGlossary"><span class="hint" style="margin:0">日→繁中時帶入內建的直播 / 遊戲用語(アーカイブ=直播存檔、切り抜き=精華剪輯…),你的術語表優先</span></div>
 <div class="row"><label>Google 用語鎖定</label><input type="checkbox" id="lockTerms"><span class="hint" style="margin:0">送 Google 前把內建用語、遊戲詞表、你的術語表換成代號,翻完換回指定譯法(避免 赤スパ → 紅溫泉、エペ → 重劍);代號壞掉時自動改翻原文</span></div>
 <div class="row"><label>使用翻譯術語表</label><input type="checkbox" id="useGlossary"><span class="hint" style="margin:0">把目前字典的「翻譯術語表」與熱詞帶進翻譯(在「修正字典」分頁編輯)</span></div>
+<div class="hint">術語比對時大小寫、全形半形、半形片假名視為相同,網址裡的字不比對。<b>頻道專用術語</b>:在「修正字典」→「翻譯術語表」每一列選平台、
+填頻道名稱或 @handle / 頻道 ID,那一列就只用在那個頻道,同一個原文時優先於一般術語。</div>
 <div class="row" id="promptRow"><label>系統提示詞</label><textarea id="llamaPrompt"></textarea></div>
 </div>
 <h2 style="margin-top:18px">斷句與校正</h2>
@@ -350,7 +377,8 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
 歷史面板本身仍在關閉分頁、關閉瀏覽器時清空,存檔不受影響。</div>
 
 <h2>整理(直播後摘要)</h2>
-<div class="hint">在歷史面板按「整理」開啟整理頁,按「開始整理」才會執行:摘要、重點、時間軸,並列出建議加入修正字典 / 翻譯術語表的內容(可勾選後複製)。</div>
+<div class="hint">在歷史面板按「整理」開啟整理頁,按「開始整理」才會執行:整體摘要(結論 + 重點條列)、內容時間軸(時段、主題、內容摘要);
+完整版另有主題分析與整體觀察。</div>
 <div class="row"><label>整理用的 AI</label><select id="sumAi">
   <option value="llama">本機 AI</option>
   <option value="api">雲端 API(上方翻譯的雲端 API 設定)</option></select></div>
@@ -365,8 +393,33 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
 <div class="row sumOwn"><label>整理時加大 context</label><input type="checkbox" id="sumBoost">
   <input type="number" id="sumBoostCtx" min="4096" max="131072" step="4096" style="width:90px">
   <span class="hint" style="margin:0">用這個 context 重新載入整理用的模型(字幕停止中,或另外啟動時),段數變少、前後文較連貫;下次開始字幕時自動換回</span></div>
+<div class="row"><label>結構</label><select id="sumLayout">
+  <option value="full">完整版(整體摘要、內容時間軸、主題分析、整體觀察)</option>
+  <option value="compact">精簡版(整體摘要、內容時間軸;少一次 AI 呼叫)</option>
+</select><span class="hint" style="margin:0">整理頁也可以直接切換</span></div>
+<div class="row"><label>詳細程度</label><select id="sumDetail">
+  <option value="brief">簡短(每段放到最大,摘要較短)</option>
+  <option value="standard">標準</option>
+  <option value="detailed">詳細(每段切小、寫得更多,花的時間較長)</option>
+</select></div>
+<div class="row"><label>提示詞</label><select id="sumPreset">
+  <option value="auto">自動(依模型)</option>
+  <option value="small">小型本機模型(10B 以下:Qwen3.5-9B、Gemma 4 E4B / 12B 等)</option>
+  <option value="medium">中大型本機模型(20B 以上:Gemma 4 26B、Qwen3.5-27B 等)</option>
+  <option value="cloud">雲端模型(GPT、Claude、Gemini)</option>
+</select><span class="hint" style="margin:0" id="sumPresetHint"></span></div>
 <div class="row"><label>每段最多幾個字</label><input type="number" id="sumChunk" min="0" max="200000" step="500" style="width:90px">
-  <span class="hint" style="margin:0">0 = 自動(雲端約 3 萬字,本機依 context 推算);長直播會自動分段整理再合併</span></div>
+  <span class="hint" style="margin:0">0 = 自動(依詳細程度與提示詞:小型本機 標準約 6000 字 ≈ 20 分鐘、詳細約 3000 字;不超過 context 放得下的量);長直播會自動分段整理再合併</span></div>
+<div class="row"><label>補充要求</label><textarea id="sumExtra" style="height:48px" placeholder="例:多寫遊戲進度與關卡名稱;列出聊到的歌曲"></textarea></div>
+<details id="sumAdv" style="margin:6px 0 6px 4px"><summary style="cursor:pointer;color:#bbb">進階:自訂提示詞</summary>
+  <div class="hint" style="white-space:normal">空白 = 用上方「提示詞」的預設。按「填入預設」把目前的預設放進來再修改。JSON 格式說明會自動接在後面,不用寫。
+    可用的替換欄位:<span id="sumFields"></span></div>
+  <div class="row"><label>分段整理<br><span class="hint" style="margin:0">(內容時間軸)</span></label><textarea id="sumPMap" style="height:160px" spellcheck="false"></textarea></div>
+  <div class="row"><label>整體摘要</label><textarea id="sumPOverview" style="height:130px" spellcheck="false"></textarea></div>
+  <div class="row"><label>主題分析與<br>整體觀察</label><textarea id="sumPThemes" style="height:130px" spellcheck="false"></textarea></div>
+  <div class="row"><label></label><button id="sumPromptFill" class="gray">填入預設</button><button id="sumPromptClear" class="gray">清空(改回預設)</button>
+    <span class="msg" id="sumPromptMsg"></span></div>
+</details>
 <div class="hint">要用通用模型(Qwen、Gemma 等),純翻譯模型(PLaMo、HY-MT、Sakura)做不到。Gemma 4 E4B 支援到 128K context,context 32K 約多佔 1.8 GB 顯示卡記憶體。</div>
 
 <h2>聊天室 / 留言翻譯(YouTube、TwitCasting、Twitch)</h2>
@@ -474,6 +527,7 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
 
 <script src="defaults.js"></script>
 <script src="srv.js"></script>
+<script src="sum-prompts.js"></script>
 <script src="options.js"></script>
 <script src="dict-editor.js"></script>
 </body></html>
