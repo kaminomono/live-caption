@@ -12,7 +12,7 @@ FW_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "
 MODEL_DIR = os.path.join(FW_DIR, "models")
 DICT_DIR = os.path.join(FW_DIR, "dicts")
 CONFIG_PATH = os.path.join(HERE, "server_config.json")
-SERVER_VERSION = "1.9.2"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
+SERVER_VERSION = "1.11.0"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
 SR = 16000
 
 DEFAULT_CONFIG = {
@@ -264,13 +264,83 @@ def dict_names(rules, hot):
     return out
 
 
+# ---------- 遊戲名詞(字典名稱.games,與 FWhisperGUI 共用;v1.26.0) ----------
+# [遊戲 名稱|關鍵字|關鍵字] 之後是這個遊戲的專有名詞「原文 => 譯名 #備註」;[全部] 結束區段
+# 擴充功能依直播標題、Twitch 分類、YouTube 遊戲卡片判斷目前的遊戲,翻譯時優先於頻道術語與一般術語
+GAME_HEAD = re.compile(r"^\[\s*(?:遊戲|游戏|game)\s*[:\uff1a]?\s*(.*?)\s*\]$", re.I)
+GAMES_TEMPLATE = ("# 遊戲名詞:整理與 AI 翻譯遊戲實況時使用(角色、地名、道具、技能…的正確原文與常用譯名)\n"
+                  "# [遊戲 名稱|關鍵字|關鍵字] 之後的名詞屬於那個遊戲;標題、檔名或資料夾含有名稱或關鍵字時自動套用\n"
+                  "# 每行「原文 => 譯名 #備註」;例:\n# [遊戲 ELDEN RING|エルデンリング|エルデン]\n# 褪せ人 => 褪色者 #主角\n\n")
+
+
+def parse_games(text):
+    out, cur = [], None
+    for ln in (text or "").splitlines():
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        m = GAME_HEAD.match(s)
+        if m:
+            parts = [x.strip() for x in re.split(r"[|\uff5c]", m.group(1)) if x.strip()]
+            cur = dict(name=parts[0], kws=parts[1:], terms=[]) if parts else None
+            if cur:
+                out.append(cur)
+            continue
+        if s in ("[全部]", "[all]"):
+            cur = None
+            continue
+        if cur:
+            t = parse_terms(s)
+            if t:
+                cur["terms"].append(t[0])
+    return out
+
+
+def games_add(gpath, name, kws, lines):
+    """把名詞加到遊戲名詞檔裡那個遊戲的區段最後(沒有區段就新增);關鍵字有新的就補進區段標題(與 FWhisperGUI 相同)"""
+    norm = lambda x: unicodedata.normalize("NFKC", str(x or "")).lower().strip()
+    old = open(gpath, encoding="utf-8-sig").read() if os.path.exists(gpath) else GAMES_TEMPLATE
+    ls = old.splitlines()
+    idx = None
+    for i, ln in enumerate(ls):
+        m = GAME_HEAD.match(ln.strip())
+        if m:
+            parts = [x.strip() for x in re.split(r"[|\uff5c]", m.group(1)) if x.strip()]
+            if parts and (norm(parts[0]) == norm(name) or norm(name) in map(norm, parts[1:])):
+                idx = i; break
+    if idx is None:
+        while ls and not ls[-1].strip():
+            ls.pop()
+        ls += ["", "[遊戲 " + "|".join([name] + [k for k in kws if k and norm(k) != norm(name)]) + "]"] + list(lines)
+    else:
+        parts = [x.strip() for x in re.split(r"[|\uff5c]", GAME_HEAD.match(ls[idx].strip()).group(1)) if x.strip()]
+        add = [k for k in kws if k and norm(k) not in map(norm, parts)]
+        if add:
+            ls[idx] = "[遊戲 " + "|".join(parts + add) + "]"
+        end = idx + 1
+        while end < len(ls) and not (GAME_HEAD.match(ls[end].strip()) or ls[end].strip() in ("[全部]", "[all]")):
+            end += 1
+        while end > idx + 1 and not ls[end - 1].strip():
+            end -= 1
+        ls[end:end] = list(lines)
+    with open(gpath + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(ls).rstrip("\n") + "\n")
+    os.replace(gpath + ".tmp", gpath)
+
+
+def _mt(p):
+    return os.path.getmtime(p) if p and os.path.exists(p) else None
+
+
 class DictCache:
     # 每次轉錄前檢查修改時間,在 FWhisperGUI 編輯字典後不用重連就會生效
     def __init__(self, name):
+        self.name = name or ""
         self.path = os.path.join(DICT_DIR, name + ".txt") if name else None
         self.tpath = os.path.join(DICT_DIR, name + ".terms") if name else None
-        self.mtime = self.tmtime = None
-        self.rules, self.hot, self.terms = [], [], []
+        self.gpath = os.path.join(DICT_DIR, name + ".games") if name else None
+        self.mtime = self.tmtime = self.gmtime = None
+        self.rules, self.hot, self.terms, self.games = [], [], [], []
         self.ver = 0           # 字典或術語表變更時遞增,用來通知擴充功能更新術語
 
     def get(self):
@@ -294,10 +364,66 @@ class DictCache:
                     self.terms = parse_terms(f.read())
                 log(f"翻譯術語表 {os.path.basename(self.tpath)}:{len(self.terms)} 條")
             self.tmtime = tm; self.ver += 1
+        gm = _mt(self.gpath)
+        if gm != self.gmtime:
+            self.games = []
+            if gm is not None:
+                with open(self.gpath, encoding="utf-8-sig") as f:
+                    self.games = parse_games(f.read())
+                log(f"遊戲名詞 {os.path.basename(self.gpath)}:{len(self.games)} 個遊戲,"
+                    f"{sum(len(g['terms']) for g in self.games)} 條")
+            self.gmtime = gm; self.ver += 1
         return self.rules, self.hot
 
     def glossary(self):
-        return dict(terms=self.terms, names=dict_names(self.rules, self.hot))
+        return dict(terms=self.terms, names=dict_names(self.rules, self.hot), games=self.games)
+
+
+class DictStack:
+    """通用字典 + 綁定目前頻道的字典(v1.26.1):
+    頻道字典的替換規則排在前面(先套用 = 優先)、熱詞合併、術語表在前;遊戲名詞只用通用字典(不分頻道)。
+    頻道由擴充功能判斷後用 chan_dicts 告訴服務(直播中換頻道也會更新)"""
+
+    def __init__(self, name, extra=()):
+        self.name = name or ""
+        self.main = DictCache(self.name)
+        self.extra, self.bump = [], 0
+        self.set_extra(extra)
+
+    def set_extra(self, names):
+        out = []
+        for n in names or []:
+            try:
+                n, _ = dict_path(n)
+            except ValueError:
+                continue
+            if n != self.name and n not in out: out.append(n)
+        if out != [d.name for d in self.extra]:
+            self.extra = [DictCache(n) for n in out]
+            self.bump += 1
+            if out: log(f"頻道字典:{'、'.join(out)}")
+        return out
+
+    @property
+    def ver(self):
+        return (self.bump, self.main.ver, tuple(d.ver for d in self.extra))
+
+    def get(self):
+        rules, hot = [], []
+        for d in self.extra + [self.main]:
+            r, h = d.get()
+            rules += r
+            hot += [w for w in h if w not in hot]
+        return rules, hot
+
+    @property
+    def terms(self):
+        return [t for d in self.extra + [self.main] for t in d.terms]
+
+    def glossary(self):
+        rules, hot = self.get()
+        return dict(terms=self.terms, names=dict_names(rules, hot), games=self.main.games,
+                    chan_dicts=[d.name for d in self.extra])
 
 
 # ---------- 誤聽詞建議 ----------
@@ -439,10 +565,12 @@ def dict_op(m):
             with open(p, encoding="utf-8-sig") as f:
                 r, h = parse_dict_text(f.read())
             tp = p[:-4] + ".terms"
-            nt = 0
+            nt = ng = 0
             if os.path.exists(tp):
                 with open(tp, encoding="utf-8-sig") as f: nt = len(parse_terms(f.read()))
-            out.append(dict(name=n, mtime=os.path.getmtime(p), rules=len(r), hot=len(h), terms=nt))
+            if os.path.exists(p[:-4] + ".games"):
+                with open(p[:-4] + ".games", encoding="utf-8-sig") as f: ng = len(parse_games(f.read()))
+            out.append(dict(name=n, mtime=os.path.getmtime(p), rules=len(r), hot=len(h), terms=nt, games=ng))
         return dict(type="dict_list", dicts=out, dir=DICT_DIR)
     if t == "convert":
         # 簡轉繁(給 Sakura 等只輸出簡體的模型用)
@@ -450,6 +578,15 @@ def dict_op(m):
         return dict(type="converted", text=conv.convert(m.get("text") or "") if conv else m.get("text"), ok=bool(conv))
     name, path = dict_path(m.get("name"))
     tpath = path[:-4] + ".terms"
+    gpath = path[:-4] + ".games"
+    if t == "games_add":
+        # 整理頁「遊戲名詞候選」確認後加入(v1.26.0)
+        lines = [ln.strip() for ln in (m.get("lines") or []) if str(ln).strip()]
+        if not (m.get("game") or "").strip():
+            return dict(type="games_added", ok=False, msg="沒有遊戲名稱")
+        os.makedirs(DICT_DIR, exist_ok=True)
+        games_add(gpath, m["game"].strip(), [str(k).strip() for k in m.get("kws") or []], lines)
+        return dict(type="games_added", ok=True, name=name, n=len(lines))
     if t == "dict_suggest":
         dc = DictCache(name); r, h = dc.get()
         SUG.save()
@@ -458,16 +595,20 @@ def dict_op(m):
         SUG.ignore(name, m.get("wrong") or "")
         return dict(type="dict_suggest_ignored", name=name, ok=True)
     if t == "dict_glossary":
-        dc = DictCache(name); dc.get()
+        # extra:綁定頻道的字典(v1.26.1,整理頁、測試翻譯用)
+        dc = DictStack(name, m.get("extra") or []); dc.get()
         return dict(type="glossary", **dc.glossary())
     if t == "dict_read":
-        terms = ""
+        terms = games = ""
         if os.path.exists(tpath):
             with open(tpath, encoding="utf-8-sig") as f: terms = f.read()
+        if os.path.exists(gpath):
+            with open(gpath, encoding="utf-8-sig") as f: games = f.read()
+        extra = dict(terms=terms, games=games, tmtime=_mt(tpath), gmtime=_mt(gpath))
         if not os.path.exists(path):
-            return dict(type="dict", name=name, text=DICT_TEMPLATE, terms=terms, mtime=0, new=True)
+            return dict(type="dict", name=name, text=DICT_TEMPLATE, mtime=0, new=True, **extra)
         with open(path, encoding="utf-8-sig") as f:
-            return dict(type="dict", name=name, text=f.read(), terms=terms, mtime=os.path.getmtime(path))
+            return dict(type="dict", name=name, text=f.read(), mtime=os.path.getmtime(path), **extra)
     if t == "dict_save":
         text = m.get("text") or ""
         # 另一邊(FWhisperGUI)在開啟後修改過時拒絕覆蓋,避免互相蓋掉
@@ -475,6 +616,12 @@ def dict_op(m):
         if base is not None and os.path.exists(path) and abs(os.path.getmtime(path) - base) > 0.001 and not m.get("force"):
             return dict(type="dict_saved", name=name, ok=False, conflict=True,
                         msg="字典已在其他地方(例如 FWhisperGUI)被修改,請重新載入後再存,或選擇強制覆蓋")
+        # 術語表、遊戲名詞也可能被 FWhisperGUI 改過(v1.26.0):開啟後有變動就不覆蓋
+        for k, p, label in (("tmtime", tpath, "翻譯術語表"), ("gmtime", gpath, "遊戲名詞")):
+            if k in m and not m.get("force") and m[k] != _mt(p) and (m[k] is None or _mt(p) is None or abs(_mt(p) - m[k]) > 0.001):
+                if (k == "tmtime" and "terms" in m) or (k == "gmtime" and "games" in m):
+                    return dict(type="dict_saved", name=name, ok=False, conflict=True,
+                                msg=f"{label}已在其他地方(例如 FWhisperGUI)被修改,請重新載入後再存,或選擇強制覆蓋")
         if not m.get("overwrite", True) and os.path.exists(path):
             return dict(type="dict_saved", name=name, ok=False, msg="已有同名字典")
         _, _, errs = parse_dict_text(text, with_errs=True)
@@ -492,18 +639,29 @@ def dict_op(m):
                 os.replace(tpath + ".tmp", tpath)
             elif os.path.exists(tpath):
                 os.remove(tpath)
+        if "games" in m:
+            # 遊戲名詞另存 .games(與 FWhisperGUI 共用);內容為空就刪除
+            games = m.get("games") or ""
+            if games.strip():
+                with open(gpath + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+                    f.write(games if games.endswith("\n") else games + "\n")
+                os.replace(gpath + ".tmp", gpath)
+            elif os.path.exists(gpath):
+                os.remove(gpath)
         log(f"字典已儲存: {name}.txt")
-        return dict(type="dict_saved", name=name, ok=True, errs=errs, mtime=os.path.getmtime(path))
+        return dict(type="dict_saved", name=name, ok=True, errs=errs, mtime=os.path.getmtime(path),
+                    tmtime=_mt(tpath), gmtime=_mt(gpath))
     if t == "dict_delete":
         if os.path.exists(path):
             # 保留一份備份,避免誤刪
             bak = path[:-4] + ".deleted"
             if os.path.exists(bak): os.remove(bak)
             os.replace(path, bak)
-            if os.path.exists(tpath):
-                tb = tpath + ".deleted"
-                if os.path.exists(tb): os.remove(tb)
-                os.replace(tpath, tb)
+            for xp in (tpath, gpath):
+                if os.path.exists(xp):
+                    tb = xp + ".deleted"
+                    if os.path.exists(tb): os.remove(tb)
+                    os.replace(xp, tb)
             log(f"字典已刪除(備份為 {os.path.basename(bak)}): {name}.txt")
         return dict(type="dict_deleted", name=name, ok=True)
     if t == "dict_rename":
@@ -513,6 +671,8 @@ def dict_op(m):
         os.replace(path, npath)
         if os.path.exists(tpath):
             os.replace(tpath, npath[:-4] + ".terms")
+        if os.path.exists(gpath):
+            os.replace(gpath, npath[:-4] + ".games")
         return dict(type="dict_renamed", ok=True, name=new, old=name)
     return dict(type="error", msg="未知的字典操作")
 
@@ -1078,7 +1238,7 @@ class Session:
         self.max_sec = float(opt.get("max_sec", 12))
         self.threshold = float(opt.get("vad_threshold", 0.5))
         self.dict_name = opt.get("dict") or ""
-        self.dict = DictCache(self.dict_name)
+        self.dict = DictStack(self.dict_name, opt.get("chan_dicts") or [])
         self.buf = np.zeros(0, dtype=np.float32)
         self.base = 0          # buf[0] 對應的串流樣本位置
         self.total = 0
@@ -1417,6 +1577,15 @@ async def handle(ws):
                 task = asyncio.create_task(processor(sess))
             elif m.get("type") == "stop":
                 if sess: sess.closed = True
+            elif m.get("type") == "chan_dicts":
+                # 綁定目前頻道的字典(v1.26.1):擴充功能判斷頻道後送來,下一句起套用
+                if sess:
+                    sess.dict.set_extra(m.get("names") or [])
+                    try:
+                        sess.dict.get()
+                        await push_glossary(sess)
+                    except Exception as e:
+                        log(f"讀取頻道字典失敗: {e}")
             elif m.get("type") == "ping":
                 await send(ws, type="pong")
             elif m.get("type") == "clip":
@@ -1436,7 +1605,7 @@ async def handle(ws):
                 STOP.set()
                 # 保險:3 秒內沒結束(連線或推論執行緒卡住)就直接結束行程
                 asyncio.get_running_loop().call_later(3, lambda: (log("關閉逾時,強制結束"), sys.stdout.flush(), os._exit(0)))
-            elif str(m.get("type", "")).startswith("dict_") or m.get("type") == "convert":
+            elif str(m.get("type", "")).startswith("dict_") or m.get("type") in ("convert", "games_add"):
                 try:
                     r = dict_op(m)
                 except Exception as e:

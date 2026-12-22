@@ -4,12 +4,15 @@
 //          不再列出字典 / 術語建議與可疑句(可疑句仍在送給 AI 時標「?」),輸出量都留給摘要
 // v1.24.0:結構改為 整體摘要(結論 + 重點條列)/ 內容時間軸(時段 + 主題 + 內容,直接由分段結果接起來)/
 //          主題分析 / 整體觀察(後兩項只有完整版);已知專有名詞只給這段真的出現(而且不在可疑句裡)的
+// v1.26.0:直播類型(雜談 / 歌回 / 遊戲 / ASMR,與 FWhisperGUI 相同的判斷方式)決定整理重點,歌回另外列出曲目;
+//          遊戲名詞與術語表的譯名帶進提示詞;「找遊戲名詞候選」讓 AI 從字幕找遊戲的專有名詞,勾選後存進字典的 .games
 const $ = id => document.getElementById(id);
 // 背景沒有回應:通常是更新後還沒重新載入擴充功能(新頁面已讀到新檔案,背景仍是舊版)
 const NO_BG = '擴充功能背景沒有回應:請到 chrome://extensions 按「直播即時字幕」的重新載入,再重新開啟這一頁';
 const Q = new URLSearchParams(location.search);
 const TAB = Q.get('tab') != null ? Number(Q.get('tab')) : null;
 let info = null, data = null, result = null, cancelled = false;
+let gl = null;   // 整理用的術語:{ terms, games, cat }(背景 sumGloss,向服務讀目前字典)
 
 const TL_NAME = { 'zh-TW': '繁體中文(台灣用語)', 'zh-CN': '簡體中文', ja: '日文', en: '英文', ko: '韓文' };
 const pad = n => String(n).padStart(2, '0');
@@ -157,7 +160,9 @@ function setData(d) {
   const chars = d.entries.reduce((a, e) => a + (e.fix || e.text).length, 0);
   $('srcInfo').textContent = (d.entries.length ? `${d.entries.length} 句、約 ${chars} 字` : '沒有字幕') + ' ' + $('srcInfo').textContent;
   $('run').disabled = !d.entries.length || !info || info.pure;
+  $('gscan').disabled = $('run').disabled;
   showInfo();
+  loadGloss();
   suggestMerge(d);
 }
 
@@ -171,6 +176,13 @@ function showInfo() {
     const chars = data.entries.reduce((a, e) => a + (e.fix || e.text).length + 12, 0);
     const n = Math.max(1, Math.ceil(chars / pl.chunk));
     lines.push(`每段最多約 ${pl.chunk} 字 → 預計分 ${n} 段,再寫整體摘要${pl.layout === 'full' ? '與主題分析' : ''}`);
+  }
+  if (data) {
+    const t = kwType();
+    const g = t.type === 'game' && t.game && gl ? sumGameByName(gl.games, t.game) : null;
+    lines.push(`直播類型:${t.type ? SUM_TYPES[t.type] + (t.game ? `「${t.game}」` : '') + `(${t.how})` : '標題看不出來,整理時讓 AI 判斷'}`
+      + (gl ? `;術語 ${gl.terms.length} 條` + (gl.chanTerms ? `(含這個頻道的 ${gl.chanTerms} 條)` : '')
+        + (t.type === 'game' && t.game ? (g ? `、遊戲名詞 ${g.terms.length} 條` : ',還沒有這個遊戲的遊戲名詞') : '') : ''));
   }
   if (info.boost) lines.push(`整理時會用 context ${info.boost} 重新載入本機模型(下次開始字幕時自動換回)`);
   let html = lines.map(esc).join('<br>');
@@ -248,8 +260,13 @@ const SCHEMA = {
   overview: { type: 'object', required: ['overview', 'keypoints'], properties: { overview: S, keypoints: SA } },
   themes: { type: 'object', required: ['themes', 'observations'], properties: {
     themes: arr({ title: S, time: S, text: S }, ['title', 'time', 'text']), observations: arr({ label: S, text: S }, ['label', 'text']) } },
-  condense: { type: 'object', required: ['summary', 'keypoints'], properties: { summary: S, keypoints: SA } }
+  condense: { type: 'object', required: ['summary', 'keypoints'], properties: { summary: S, keypoints: SA } },
+  type: { type: 'object', required: ['type', 'game'], properties: { type: { type: 'string', enum: Object.keys(SUM_TYPES) }, game: S } },
+  gscan: { type: 'object', required: ['items'], properties: { items: arr({ src: S, tr: S, type: S, heard: SA }, ['src', 'tr']) } }
 };
+// 歌回的分段整理:多一個 songs(曲名、原唱、時間)
+SCHEMA.mapSong = { type: 'object', required: ['sections', 'songs'], properties: { ...SCHEMA.map.properties,
+  songs: arr({ start: S, end: S, title: S, artist: S }, ['start', 'title']) } };
 const CHECK = {
   map: o => Array.isArray(o.sections) && o.sections.length > 0,
   overview: o => typeof o.overview === 'string' && o.overview.trim(),
@@ -257,10 +274,94 @@ const CHECK = {
   condense: o => typeof o.summary === 'string'
 };
 // 一次 AI 呼叫:kind = map / overview / themes / condense
+// extra:part / total、type / game(直播類型)、gloss(這段出現的專有名詞譯名)
 function step(kind, text, pl, tl, names, maxTokens, extra = {}) {
   const sys = sumBuildPrompt(kind, { preset: pl.preset, detail: pl.detail, lang: tl, names, extra: info.sumExtra, custom: pl.prompts, ...extra });
+  const schema = kind === 'map' && extra.type === 'song' ? SCHEMA.mapSong : SCHEMA[kind];
   return aiJSON({ messages: [{ role: 'system', content: sys }, { role: 'user', content: text }], params: { temperature: 0.3 },
-                  json: true, schema: SCHEMA[kind], maxTokens }, CHECK[kind]);
+                  json: true, schema, maxTokens }, CHECK[kind]);
+}
+
+// ---------- 直播類型與術語(v1.26.0) ----------
+async function loadGloss() {
+  if (!data) return;
+  const r = await chrome.runtime.sendMessage({ type: 'sumGloss', meta: data.meta }).catch(() => null);
+  gl = r && r.ok ? r : { terms: [], games: [], cat: '' };
+  if (!gl.cat && data.meta.chan) gl.cat = data.meta.chan.cat || '';
+  showInfo();
+}
+// 手動指定 > 標題 / 遊戲分類的關鍵字;判斷不出來 type 是空字串(整理時再讓 AI 判斷)
+function kwType() {
+  const sel = $('stype').value;
+  if (SUM_TYPES[sel]) return { type: sel, game: sel === 'game' ? $('sgame').value.trim() : '', how: '手動指定' };
+  const d = sumDetectType((data && data.meta.title) || '', gl ? gl.games : [], gl ? gl.cat : '');
+  return { ...d, how: d.type ? '標題 / 遊戲分類' : '' };
+}
+// 字幕節錄(判斷類型用):前、中、後各取一些
+function excerpt(E, max = 3000) {
+  const L = E.map(e => e.fix || e.text).filter(Boolean), n = L.length;
+  const pick = n <= 100 ? L : [...L.slice(0, 40), ...L.slice(n / 2 - 20 | 0, n / 2 + 20 | 0), ...L.slice(-20)];
+  return pick.join('\n').slice(0, max);
+}
+async function decideType(E) {
+  let t = kwType();
+  if (!t.type || (t.type === 'game' && !t.game)) {
+    try {
+      progress('判斷直播類型…');
+      const o = await aiJSON({ messages: [{ role: 'system', content: SUM_TYPE_PROMPT },
+        { role: 'user', content: `標題:${data.meta.title || ''}\n\n字幕節錄:\n${excerpt(E)}` }],
+        params: { temperature: 0.1 }, json: true, schema: SCHEMA.type, maxTokens: 200 }, o => !!SUM_TYPES[o.type]);
+      if (!t.type) t = { type: o.type, game: String(o.game || '').trim(), how: 'AI 判斷' };
+      else t.game = String(o.game || '').trim();
+    } catch (e) {
+      if (cancelled) throw e;
+      if (!t.type) t = { type: 'chat', game: '', how: '預設' };
+    }
+  }
+  if (t.type !== 'game') t.game = '';
+  const g = t.type === 'game' && t.game && gl ? sumGameByName(gl.games, t.game) : null;
+  if (g) t.game = g.name;
+  // 譯名:遊戲名詞 > 術語表(同原文時前面的優先)
+  const seen = new Set(), terms = [];
+  for (const x of [...(g ? g.terms : []), ...(gl ? gl.terms : [])]) {
+    const k = sumNorm(x.src);
+    if (k && x.dst && !seen.has(k)) { seen.add(k); terms.push(x); }
+  }
+  return { ...t, gsec: g, terms };
+}
+// 這段文字裡出現的譯名(最多 max 條,長的先)
+function glossIn(terms, text, max = 50) {
+  const t = sumNorm(text);
+  return terms.filter(x => sumNorm(x.src).length >= 1 && t.includes(sumNorm(x.src)))
+    .sort((a, b) => b.src.length - a.src.length).slice(0, max).map(x => [x.src, x.dst]);
+}
+// 各段回報的歌接成曲目:時間夾在該段範圍內、跨段的同一首合併、沒有結束時間就到下一首(最長 7 分鐘)
+function buildSetlist(maps, ranges, endSec) {
+  const out = [];
+  maps.forEach((m, i) => {
+    const [a, b] = ranges[i];
+    for (const x of m.songs || []) {
+      if (!x || !String(x.title || '').trim()) continue;
+      const st = Math.min(b, Math.max(a, isNaN(toSec(x.start)) || !/\d/.test(x.start) ? a : toSec(x.start)));
+      const en = /\d/.test(x.end || '') ? toSec(x.end) : 0;
+      out.push({ t: st, e: en > st ? en : 0, title: String(x.title).trim(), artist: String(x.artist || '').trim() });
+    }
+  });
+  out.sort((x, y) => x.t - y.t);
+  const songs = [];
+  for (const x of out) {
+    const last = songs[songs.length - 1];
+    if (last && similar(last.title, x.title) >= 0.8 && x.t - (last.e || last.t) < 120) {
+      last.e = Math.max(last.e, x.e); last.artist = last.artist || x.artist; continue;
+    }
+    songs.push({ ...x });
+  }
+  songs.forEach((x, i) => {
+    const nxt = i + 1 < songs.length ? songs[i + 1].t : endSec;
+    if (!x.e) x.e = Math.min(nxt, x.t + 420);
+    x.e = Math.min(x.e, nxt, endSec);
+  });
+  return songs.map(x => ({ start: hms(x.t), end: hms(x.e), title: x.title, artist: x.artist }));
 }
 // 這段文字裡真的出現的已知專有名詞(字典熱詞);只出現在可疑句裡的不算,免得把誤插入的熱詞當成重點
 const namesIn = (names, text) => names.filter(n => n && text.includes(n));
@@ -316,6 +417,10 @@ $('run').onclick = async () => {
     const E = data.entries;
     markSuspects(E, names);
     const pl = plan();
+    if (!gl) await loadGloss();
+    const ty = await decideType(E);
+    const tx = { type: ty.type, game: ty.game };
+    progress(`直播類型:${SUM_TYPES[ty.type]}${ty.game ? `「${ty.game}」` : ''}(${ty.how})` + (ty.gsec ? `,遊戲名詞 ${ty.gsec.terms.length} 條` : ''));
     // 分段(記下每段字幕的時間範圍,時間軸要用)
     const chunks = [], ranges = [], clean = [];
     let cur = [], len = 0, ok = [], a0 = 0;
@@ -335,9 +440,11 @@ $('run').onclick = async () => {
     for (let i = 0; i < chunks.length; i++) {
       if (cancelled) throw new Error('已停止');
       progress(`整理第 ${i + 1} / ${chunks.length} 段… ${el()}`);
-      maps.push(await step('map', chunks[i], pl, tl, namesIn(names, clean[i]), pl.mapTok, { part: i + 1, total: chunks.length }));
+      maps.push(await step('map', chunks[i], pl, tl, namesIn(names, clean[i]), pl.mapTok,
+        { part: i + 1, total: chunks.length, ...tx, gloss: glossIn(ty.terms, chunks[i]) }));
     }
     const timeline = buildTimeline(maps, ranges, endSec);
+    const songs = ty.type === 'song' ? buildSetlist(maps, ranges, endSec) : [];
     const allClean = clean.join('\n');
     const nm = namesIn(names, allClean);
     // 整體摘要 / 主題分析的輸入:內容時間軸;太長放不下時先把幾段濃縮(可以多層)
@@ -362,14 +469,16 @@ $('run').onclick = async () => {
     const srcText = src.join('\n');
     if (cancelled) throw new Error('已停止');
     progress(`寫整體摘要… ${el()}`);
-    const ov = await step('overview', srcText, pl, tl, nm, pl.ovTok);
+    const gAll = glossIn(ty.terms, allClean, 40);
+    const ov = await step('overview', srcText, pl, tl, nm, pl.ovTok, { ...tx, gloss: gAll });
     let th = { themes: [], observations: [] };
     if (pl.layout === 'full') {
       if (cancelled) throw new Error('已停止');
       progress(`寫主題分析與整體觀察… ${el()}`);
-      th = await step('themes', srcText, pl, tl, nm, pl.thTok);
+      th = await step('themes', srcText, pl, tl, nm, pl.thTok, { ...tx, gloss: gAll });
     }
     result = { layout: pl.layout, overview: ov.overview, keypoints: (ov.keypoints || []).map(String).filter(Boolean), timeline,
+               type: ty.type, game: ty.game || undefined, songs: songs.length ? songs : undefined,
                themes: (th.themes || []).filter(x => x && x.title), observations: (th.observations || []).filter(x => x && x.text),
                model: info.label, preset: pl.preset, detail: pl.detail, createdAt: Date.now(), chunks: chunks.length,
                parts: data.parts && data.parts.length > 1 ? data.parts.map(p => p.name) : undefined };
@@ -407,6 +516,16 @@ function render() {
   $('summary').textContent = ''; paras($('summary'), r.overview);
   const kp = $('keypoints'); kp.textContent = '';
   for (const k of r.keypoints || []) { const li = document.createElement('li'); li.textContent = k; kp.appendChild(li); }
+  // 曲目(歌回)
+  $('songsBox').style.display = r.songs && r.songs.length ? '' : 'none';
+  const sb = $('songs').querySelector('tbody'); sb.textContent = '';
+  (r.songs || []).forEach((x, i) => {
+    const tr = document.createElement('tr');
+    const td1 = document.createElement('td'); td1.className = 'span'; td1.append(timeEl(x.start)); if (x.end) td1.append('~' + x.end);
+    const td2 = document.createElement('td'); td2.textContent = `${i + 1}. ${x.title}`;
+    const td3 = document.createElement('td'); td3.textContent = x.artist || '';
+    tr.append(td1, td2, td3); sb.appendChild(tr);
+  });
   const tb = $('timeline').querySelector('tbody'); tb.textContent = '';
   for (const x of r.timeline || []) {
     const tr = document.createElement('tr');
@@ -440,8 +559,10 @@ function markdown() {
   const L = [`# ${m.title || '直播整理'}`, ''];
   if (m.url) L.push(m.url);
   if (m.startedAt) L.push(new Date(m.startedAt).toLocaleString());
+  if (SUM_TYPES[r.type]) L.push(`類型:${SUM_TYPES[r.type]}${r.game ? `「${r.game}」` : ''}`);
   L.push('', '## 整體摘要', '', ...String(r.overview || '').split(/\n+/).filter(Boolean).map(p => p.trim() + '\n'));
   if ((r.keypoints || []).length) L.push(...r.keypoints.map(k => `- ${k}`), '');
+  if ((r.songs || []).length) L.push('## 曲目', '', ...r.songs.map((x, i) => `${i + 1}. ${x.start} ${x.title}${x.artist ? ' / ' + x.artist : ''}`), '');
   L.push('## 內容時間軸', '', '| 時段 | 主題 | 內容摘要 |', '| --- | --- | --- |',
          ...(r.timeline || []).map(x => `| ${x.start}${x.end ? '-' + x.end : ''} | ${cell(x.title)} | ${cell(x.content)} |`), '');
   if ((r.themes || []).length) {
@@ -465,6 +586,107 @@ $('saveArch').onclick = async () => {
   const text = JSON.stringify({ meta: data.meta, ...result, markdown: markdown() }, null, 2);
   const r = await chrome.runtime.sendMessage({ type: 'sumSave', rel: data.rel, name: data.name, text });
   copy('', r && r.ok ? '已存到 ' + r.path : '存檔失敗:' + ((r && r.error) || ''));
+};
+
+// ---------- 直播類型選單 ----------
+$('stype').onchange = () => {
+  const game = $('stype').value === 'game';
+  $('sgame').style.display = game ? '' : 'none';
+  // 選「遊戲」時,遊戲名稱先填自動判斷到的(可改)
+  if (game && !$('sgame').value && data) {
+    const d = sumDetectType(data.meta.title || '', gl ? gl.games : [], gl ? gl.cat : '');
+    if (d.type === 'game') $('sgame').value = d.game;
+  }
+  showInfo();
+};
+$('sgame').oninput = () => showInfo();
+
+// ---------- 遊戲名詞候選(v1.26.0) ----------
+let gcand = [], gcGame = '', gcKnown = false;
+$('gscan').onclick = async () => {
+  if (!data || !data.entries.length) return;
+  const t = kwType();
+  let game = (t.type === 'game' && t.game) || (result && result.game) || '';
+  game = (prompt('要找哪一款遊戲的名詞?(遊戲名稱,建議用官方名稱)', game) || '').trim();
+  if (!game) return;
+  cancelled = false; $('gscan').disabled = $('run').disabled = true; $('cancel').disabled = false;
+  try {
+    progress('準備 AI 中…');
+    const pr = await chrome.runtime.sendMessage({ type: 'sumPrepare' });
+    if (!pr || !pr.ok) throw new Error((pr && pr.error) || '無法準備 AI');
+    if (pr.info) info = pr.info;
+    if (!gl) await loadGloss();
+    const tl = TL_NAME[info.targetLang] || info.targetLang || '繁體中文';
+    const g = sumGameByName(gl.games, game);
+    if (g) game = g.name;
+    const lines = data.entries.map(e => e.fix || e.text).filter(Boolean);
+    const limit = Math.max(1500, Math.min(plan().chunk * 2, 12000));
+    const chunks = [];
+    let cur = [], len = 0;
+    for (const l of lines) { if (len + l.length > limit && cur.length) { chunks.push(cur.join('\n')); cur = []; len = 0; } cur.push(l); len += l.length + 1; }
+    if (cur.length) chunks.push(cur.join('\n'));
+    const sys = SUM_GAME_SCAN.replace('{game}', game).replace('{lang}', tl);
+    const found = new Map();
+    for (let i = 0; i < chunks.length; i++) {
+      if (cancelled) throw new Error('已停止');
+      progress(`找遊戲名詞 ${i + 1} / ${chunks.length}…`);
+      const o = await aiJSON({ messages: [{ role: 'system', content: sys }, { role: 'user', content: chunks[i] }], params: { temperature: 0.2 },
+        json: true, schema: SCHEMA.gscan, maxTokens: 1500 }, o => Array.isArray(o.items));
+      for (const x of o.items || []) {
+        const a = String((x && x.src) || '').trim(), b = String((x && x.tr) || '').trim();
+        if (!a || !b) continue;
+        if (!found.has(a)) found.set(a, { src: a, tr: b, type: String(x.type || ''), heard: [] });
+        const e = found.get(a);
+        for (const h of x.heard || []) { const hh = String(h).trim(); if (hh && hh !== a && !e.heard.includes(hh)) e.heard.push(hh); }
+      }
+    }
+    // 只留字幕裡真的出現的(正確或聽錯的寫法),已經在遊戲名詞裡的不列
+    const all = sumNorm(lines.join('\n'));
+    const have = new Set((g ? g.terms : []).map(x => sumNorm(x.src)));
+    const count = w => { const k = sumNorm(w); let n = 0, i = 0; if (!k) return 0; while ((i = all.indexOf(k, i)) >= 0) { n++; i += k.length; } return n; };
+    gcand = [...found.values()].map(e => {
+      e.heard = e.heard.filter(h => [...h].length >= 2 && all.includes(sumNorm(h)));
+      e.n = count(e.src) + e.heard.reduce((a, h) => a + count(h), 0);
+      e.on = true;
+      return e;
+    }).filter(e => e.n && !have.has(sumNorm(e.src))).sort((a, b) => b.n - a.n);
+    gcGame = game; gcKnown = !!g;
+    drawCand();
+    progress(`找到 ${gcand.length} 個新的遊戲名詞候選`);
+  } catch (e) {
+    progress('找遊戲名詞失敗:' + e.message);
+  } finally {
+    $('gscan').disabled = $('run').disabled = false; $('cancel').disabled = true;
+  }
+};
+function drawCand(known = gcKnown) {
+  $('gbox').style.display = '';
+  $('ghead').textContent = `「${gcGame}」的遊戲名詞候選 ${gcand.length} 個` + (known ? '' : '(字典裡還沒有這個遊戲,加入時會新增)')
+    + ':勾選要加入的,原文與譯名可以先改;「字幕裡的寫法」是辨識聽錯的寫法,可以另外加進修正字典。';
+  const tb = $('gtable').querySelector('tbody'); tb.textContent = '';
+  for (const e of gcand) {
+    const tr = document.createElement('tr');
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = e.on; cb.onchange = () => e.on = cb.checked;
+    const inp = (k) => { const i = document.createElement('input'); i.type = 'text'; i.value = e[k]; i.onchange = () => e[k] = i.value.trim(); return i; };
+    const td = (...c) => { const d = document.createElement('td'); d.append(...c); return d; };
+    tr.append(td(cb), td(inp('src')), td(inp('tr')), td(e.type), td(e.heard.join('、')), td(String(e.n)));
+    tb.appendChild(tr);
+  }
+  $('gmsg').textContent = '';
+}
+$('gall').onchange = () => { for (const e of gcand) e.on = $('gall').checked; drawCand(); };
+$('gclose').onclick = () => { $('gbox').style.display = 'none'; };
+$('gsave').onclick = async () => {
+  const pick = gcand.filter(e => e.on && e.src && e.tr);
+  if (!pick.length) { $('gmsg').textContent = '沒有勾選'; return; }
+  const lines = pick.map(e => `${e.src.replace(/=>/g, '')} => ${e.tr.replace(/#/g, '')}` + (e.type ? ` #${e.type.replace(/#/g, '')}` : ''));
+  // 新遊戲:平台的遊戲分類跟名稱不同時當成關鍵字
+  const kws = gl && gl.cat && sumNorm(gl.cat) !== sumNorm(gcGame) ? [gl.cat] : [];
+  const r = await chrome.runtime.sendMessage({ type: 'gamesAdd', game: gcGame, kws, lines }).catch(e => ({ ok: false, error: e.message }));
+  if (!r || !r.ok) { $('gmsg').textContent = '加入失敗:' + ((r && r.error) || NO_BG); return; }
+  $('gmsg').textContent = `已加入 ${pick.length} 個遊戲名詞(字典的遊戲名詞;設定頁「修正字典 → 遊戲名詞」可以修改)`;
+  gcand = gcand.filter(e => !pick.includes(e));
+  gl = null; loadGloss();
 };
 
 // ---------- 開始 ----------

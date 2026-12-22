@@ -86,14 +86,10 @@ async function loadPrev() {
   const when = d ? `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}` : p.file;
   let head = () => $('prevHead').textContent = `${prevOpen ? '▾' : '▸'} 上一場紀錄 ${when}(${p.entries.length} 句`
     + (p.cut ? `,只顯示最後部分,前面還有 ${p.cut} 句在存檔裡` : '') + ')';
-  const head0 = head;
-  head = () => { head0(); const b = document.createElement('a'); b.id = 'prevSum'; b.textContent = ' 整理上一場';
-    b.style.cssText = 'color:#8ab4f8;margin-left:8px;cursor:pointer'; $('prevHead').appendChild(b); };
   head();
   for (const e of p.entries) { const d = row(e); d.dataset.id = 'p' + e.id; list.appendChild(d); }   // 編號跟這一場重複,改名避免更新到
   list.style.display = prevOpen ? '' : 'none';
-  $('prevHead').onclick = e => {
-    if (e.target.id === 'prevSum') return openSum('prev');
+  $('prevHead').onclick = () => {
     prevOpen = !prevOpen; list.style.display = prevOpen ? '' : 'none'; head();
   };
 }
@@ -170,9 +166,6 @@ $('stop').onclick = () => chrome.runtime.sendMessage({ type: 'stop' });
 // 新分頁 / 獨立小視窗(v1.20.0);開在分頁或小視窗時不再顯示這兩個按鈕
 const VIEW = new URLSearchParams(location.search).get('view');
 if (VIEW) { $('toTab').style.display = $('toWin').style.display = 'none'; document.title = '字幕歷史'; }
-// 整理頁(v1.20.0):開啟後要按「開始整理」才會執行
-const openSum = src => chrome.tabs.create({ url: chrome.runtime.getURL(`summary.html?tab=${state ? state.tabId : ''}&src=${src}`) });
-$('sum').onclick = () => openSum('cur');
 $('toTab').onclick = () => chrome.runtime.sendMessage({ type: 'openHistory', view: 'tab' });
 $('toWin').onclick = () => chrome.runtime.sendMessage({ type: 'openHistory', view: 'window' });
 // 存檔瀏覽頁(v1.21.0):帶入這個分頁目前存檔的網址

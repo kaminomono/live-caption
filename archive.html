@@ -19,15 +19,11 @@
   td.title a { color: #ddd; text-decoration: none; } td.title a:hover { text-decoration: underline; }
   td.title .sub { color: #888; font-size: 11px; }
   td.act { white-space: nowrap; } td.act button { margin: 1px; }
-  .done { color: #81c784; font-size: 11px; }
   .hits { margin: 4px 0 0 0; padding: 0; list-style: none; font-size: 12px; color: #ccc; }
   .hits li { padding: 1px 0; } .hits .tm { color: #8ab4f8; font-family: Consolas, monospace; margin-right: 6px; }
   mark { background: #5d4037; color: #fff; }
   #msg { margin-top: 6px; }
   .bad { color: #e57373; }
-  td.sel { width: 18px; } .grp { font-size: 11px; margin-top: 2px; } .grp.yt { color: #ffb74d; } .grp.near { color: #90caf9; }
-  tr.g-odd td { background: #1e1e24; }
-  #mergeBar { display: none; position: sticky; bottom: 0; background: #1f2a38; padding: 8px 12px; border-radius: 4px; margin-top: 8px; }
 </style></head>
 <body><main>
   <h1>字幕存檔</h1>
@@ -45,11 +41,8 @@
   </div>
   <div class="muted">全形 / 半形、大小寫、平假名 / 片假名視為相同;多個關鍵字用空白分開,要全部符合。搜尋字幕內容時,關鍵字要出現在同一句(原文、校正或譯文)。</div>
   <div id="msg" class="muted"></div>
-  <div class="muted">同一場分成好幾段時(重新整理分頁、斷線後重開字幕):YouTube 同一部影片會標「同一部影片」;其他網站同頻道、前後相隔 30 分鐘內標「可能是同一場」。
-    勾選要合併的場次後按下方「合併整理」。</div>
-  <table id="tbl"><thead><tr><th></th><th>開始時間</th><th>網站</th><th>頻道 / 標題</th><th>句數</th><th></th></tr></thead><tbody></tbody></table>
-  <div id="mergeBar"><span id="mergeInfo"></span> <button class="main" id="mergeGo">合併整理</button> <button id="mergeClear">取消勾選</button></div>
+  <div class="muted">要整理成摘要,請用 FWhisperGUI 處理錄影檔(離線轉錄比直播字幕準確);這裡的存檔用來回顧、搜尋與輸出 SRT。</div>
+  <table id="tbl"><thead><tr><th>開始時間</th><th>網站</th><th>頻道 / 標題</th><th>句數</th><th></th></tr></thead><tbody></tbody></table>
 </main>
-<script src="arch-merge.js"></script>
 <script src="archive.js"></script>
 </body></html>

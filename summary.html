@@ -24,6 +24,9 @@
   th { color: #aaa; font-weight: normal; }
   td.n { color: #888; width: 50px; }
   details { margin: 6px 0; } summary { cursor: pointer; color: #bbb; }
+  input[type=text] { background: #262626; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 5px 6px; }
+  #gbox { background: #1f2a38; padding: 8px 12px; border-radius: 4px; margin: 6px 0; } #gbox td input[type=text] { width: 95%; }
+  #songs td { line-height: 1.6; }
   #mergeList label { display: block; font-size: 13px; margin: 2px 0; } #mergeList .muted { margin-left: 6px; }
 </style></head>
 <body><main>
@@ -52,11 +55,23 @@
       <option value="full">完整版(整體摘要、內容時間軸、主題分析、整體觀察)</option>
       <option value="compact">精簡版(整體摘要、內容時間軸)</option>
     </select>
+    <select id="stype" title="直播類型:決定整理的重點(歌回會另外列出曲目)">
+      <option value="auto">類型:自動判斷</option><option value="chat">雜談</option><option value="song">歌回</option>
+      <option value="game">遊戲</option><option value="asmr">ASMR / 哄睡</option>
+    </select>
+    <input type="text" id="sgame" placeholder="遊戲名稱(自動判斷可留空)" style="width:190px;display:none">
     <button class="main" id="run">開始整理</button>
     <button id="cancel" disabled>停止</button>
     <span class="muted">整理只在按下時執行;本機 AI 處理長直播可能要幾分鐘,期間電腦會比較忙。</span>
   </div>
   <div id="progress"></div>
+  <div class="row"><button id="gscan" disabled title="讓 AI 從字幕找這款遊戲的角色、地名、道具等名詞與常用譯名,勾選後存進字典的遊戲名詞">找遊戲名詞候選</button>
+    <span class="muted" id="gscanHint">遊戲實況時,讓 AI 從字幕找這款遊戲的專有名詞,確認後存進遊戲名詞(之後翻譯與整理都會用)</span></div>
+  <div id="gbox" style="display:none">
+    <div id="ghead" style="margin-bottom:6px"></div>
+    <table id="gtable"><thead><tr><th style="width:30px"><input type="checkbox" id="gall" checked></th><th>原文</th><th>譯名</th><th style="width:70px">類型</th><th>字幕裡的寫法</th><th style="width:50px">次數</th></tr></thead><tbody></tbody></table>
+    <div class="row"><button class="main" id="gsave">加入遊戲名詞</button><button id="gclose">關閉</button><span id="gmsg" class="muted"></span></div>
+  </div>
 
   <div id="out" style="display:none">
     <div class="row">
@@ -66,6 +81,8 @@
       <span id="saveMsg" class="muted"></span>
     </div>
     <h2>整體摘要</h2><div id="summary"></div><ul id="keypoints"></ul>
+    <div id="songsBox" style="display:none"><h2>曲目</h2>
+      <table id="songs"><thead><tr><th style="width:150px">時段</th><th>曲名</th><th style="width:220px">原唱</th></tr></thead><tbody></tbody></table></div>
     <h2>內容時間軸</h2>
     <table id="timeline"><thead><tr><th style="width:150px">時段</th><th style="width:180px">主題</th><th>內容摘要</th></tr></thead><tbody></tbody></table>
     <div id="themesBox"><h2>主題分析</h2><div id="themes"></div></div>

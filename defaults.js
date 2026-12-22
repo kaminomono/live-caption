@@ -9,7 +9,9 @@ const LC_DEFAULTS = {
   model: 'large-v3-turbo',
   computeType: 'auto',       // auto / float16 / int8_float16 / int8(auto:GPU = float16、CPU = int8)
   language: 'ja',            // auto / ja / zh / en / ko ...
-  dict: '',                  // FWhisperGUI 修正字典名稱(空白 = 不使用)
+  dict: '',                  // FWhisperGUI 修正字典名稱(空白 = 不使用);= 通用字典,所有頻道都用
+  dictChans: {},             // 綁定頻道的字典(v1.26.1):{ 字典名稱: [{ site, name, id }] },開到符合的頻道時疊加在通用字典上(頻道的優先)
+  gameWikis: {},             // 遊戲名詞搜尋用的 Wiki 網址(v1.26.1):{ 遊戲名稱: '網址\n網址' }
   partial: true,             // 說話中先顯示暫定文字
   previewTranslate: 'auto',  // 暫定文字預覽翻譯:off / auto(Google、本機用原引擎,API、DeepL 改用 Google 免費)/ google
   haasKeywords: true,        // Haas-JA:把字典熱詞當自訂詞彙
@@ -108,23 +110,14 @@ const LC_DEFAULTS = {
   archiveDays: 90,           // 保留天數(0 = 永久保留);開始字幕時清理
   archiveSrt: true,          // 另外輸出 SRT
   archiveLoad: true,         // 同一個網址再開字幕時,在歷史面板顯示上一場的紀錄
-  // 整理(v1.20.0):直播後依字幕做摘要 / 重點 / 時間軸 / 字典建議;只在按下時執行
+  // 名詞搜尋 AI(v1.27.0;設定名稱沿用 v1.20 整理功能的 sum*,整理已拿掉)
   sumAi: 'llama',            // llama 本機 / api 雲端
   sumModel: '', sumUrl: '',  // 本機:模型 / 位址(空白 = 跟校正相同;內建啟動時用下面的 sumFile)
-  sumFile: '',               // 內建啟動:整理用的模型檔(空白 = 跟斷句 / 校正相同)
+  sumFile: '',               // 內建啟動:名詞搜尋用的模型檔(空白 = 跟斷句 / 校正相同)
   sumSeparate: false,        // 另外啟動一個 llama-server(連接埠 +2);不勾 = 暫時換掉斷句 / 校正用的(連接埠 +1)
-  sumApiModel: '',           // 雲端:整理用的模型(空白 = 跟翻譯的雲端 API 模型相同)
-  sumBoost: true,            // 內建啟動:整理時用較大的 context 重新載入(字幕進行中不會)
+  sumApiModel: '',           // 雲端:名詞搜尋用的模型(空白 = 跟翻譯的雲端 API 模型相同)
+  sumBoost: true,            // 內建啟動:搜尋時用較大的 context 重新載入(字幕進行中不會)
   sumBoostCtx: 32768,
-  sumChunk: 0,               // 每段最多幾個字(0 = 自動:雲端 3 萬字,本機依 context 推算)
-  sumDetail: 'standard',     // 詳細程度:brief 簡短 / standard 標準 / detailed 詳細(每段大小與輸出量,v1.23.0)
-  sumPreset: 'auto',         // 提示詞預設:auto 依模型自動 / small 小型本機 / medium 中大型本機 / cloud 雲端
-  sumExtra: '',              // 補充要求(接在提示詞後面)
-  sumLayout: 'full',         // 結構:full 完整版(整體摘要、內容時間軸、主題分析、整體觀察)/ compact 精簡版(v1.24.0)
-  // 進階:自訂提示詞(空白 = 用預設;v1.24.0 結構改變,v1.23.0 的 sumPromptMap / sumPromptReduce 不再使用)
-  sumPMap: '',               // 分段整理(內容時間軸)
-  sumPOverview: '',          // 整體摘要
-  sumPThemes: '',            // 主題分析與整體觀察(完整版)
   // 字幕樣式
   layout: 'combined',        // combined 原文與譯文同一框 / split 各自一個懸浮框
   fontFamily: '',            // 空白 = 預設(Noto Sans TC / 微軟正黑體)

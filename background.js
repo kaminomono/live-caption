@@ -12,9 +12,10 @@ lcLoad = async () => {
     // 斷句 / 校正用本機 AI 時一律用「斷句 / 校正用的模型」(設定頁會藏起各自的模型、位址欄位)
     for (const k of ['seg', 'fix']) if (s[k + 'Ai'] === 'llama') { s[k + 'Model'] = ''; s[k + 'Url'] = ''; }
     s.recheckModel = ''; s.recheckUrl = '';   // 聽音重新辨識也用「斷句 / 校正用的模型」(要選聲音模組 mmproj)
+    // 名詞搜尋 AI(v1.27.0 起;設定名稱沿用 v1.20 整理功能的 sum*)
     if (s.sumAi === 'llama') {
-      s.sumModel = ''; s.sumUrl = '';   // 整理預設用「斷句 / 校正用的模型」
-      // 整理另外選了模型:暫時換掉斷句 / 校正用的 llama-server(連接埠 +1),或另外啟動一個(連接埠 +2)
+      s.sumModel = ''; s.sumUrl = '';   // 名詞搜尋預設用「斷句 / 校正用的模型」
+      // 另外選了模型:暫時換掉斷句 / 校正用的 llama-server(連接埠 +1),或另外啟動一個(連接埠 +2)
       const stepFile = s.llamaStepFile && s.llamaStepFile !== s.llamaModelFile ? s.llamaStepFile : s.llamaModelFile;
       if (s.sumFile && s.sumFile !== stepFile) {
         s.llamaSumSlot = s.sumSeparate ? 3 : 2;
@@ -91,7 +92,7 @@ async function offscreenHas(tabId) {
 
 // ---------- 字幕服務(Native Messaging 啟動器) ----------
 const NATIVE_HOST = 'com.livecaption.server';
-const SERVER_VERSION = '1.9.2';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
+const SERVER_VERSION = '1.11.0';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
 
 function nativeCmd(msg) {
   return new Promise(res => {
@@ -139,14 +140,14 @@ async function ensureServer(set) {
 // ---------- 本地 AI(llama-server)自動啟動 ----------
 // slot 1 = 翻譯用;slot 2 = 內建啟動的「斷句 / 校正用的模型」(連接埠 +1)
 // ready:檢查 / 啟動中的 Promise,完成後設回 null;launching:擴充功能剛啟動、還沒就緒(只有這段期間翻譯才改用 Google)
-// slot 3 = 整理另外選的模型、設定「另外啟動」時(連接埠 +2;沒選另外啟動時暫時換掉 slot 2)
+// slot 3 = 名詞搜尋另外選的模型、設定「另外啟動」時(連接埠 +2;沒選另外啟動時暫時換掉 slot 2)
 const llamaSlots = { 1: { ready: null, launching: false }, 2: { ready: null, launching: false }, 3: { ready: null, launching: false } };
 const slotOf = set => set.slot === 3 ? 3 : set.slot === 2 || (set.llamaStepUrl && set.llamaUrl === set.llamaStepUrl) ? 2 : 1;
 // 聲音模組(mmproj,聽音重新辨識用):載入在跑「斷句 / 校正用的模型」的那個 llama-server
 // (選了不同模型 → slot 2;跟翻譯相同 → slot 1)
-const llamaMmproj = set => (!set.__sum && set.llamaStepMmproj && (slotOf(set) === 2 || !set.llamaStepUrl)) ? set.llamaStepMmproj : '';
+const llamaMmproj = set => (!set.__termAi && set.llamaStepMmproj && (slotOf(set) === 2 || !set.llamaStepUrl)) ? set.llamaStepMmproj : '';
 // llama.pid 記錄的模型(含聲音模組),跟目前設定不同就重開
-// v1.20.0 起也記 context 大小(整理時會暫時用較大的 context 重開,下次開始字幕再換回來)
+// v1.20.0 起也記 context 大小(名詞搜尋時會暫時用較大的 context 重開,下次開始字幕再換回來)
 const llamaWant = set => set.llamaModelFile + (llamaMmproj(set) ? '|' + llamaMmproj(set) : '') + '#ctx=' + (Number(set.llamaCtx) || 4096);
 // 斷句 / 校正用的 llama-server 的設定
 const stepLlama = set => ({ ...set, llamaUrl: set.llamaStepUrl, llamaModelFile: set.llamaStepFile, llamaModel: set.llamaStepModel, slot: 2 });
@@ -177,7 +178,7 @@ const llamaStartMsg = set => llamaMode(set) === 'builtin'
 
 function ensureLlama(set) {
   const slot = slotOf(set), S = llamaSlots[slot];
-  const who = set.__sum ? '整理用的本地 AI ' : slot === 2 ? '斷句 / 校正用的本地 AI ' : '本地 AI ',
+  const who = set.__termAi ? '名詞搜尋用的本地 AI ' : slot === 2 ? '斷句 / 校正用的本地 AI ' : '本地 AI ',
         logf = slot === 3 ? 'llama3.log' : slot === 2 ? 'llama2.log' : 'llama.log';
   if (S.ready) return S.ready;
   S.ready = (async () => {
@@ -266,29 +267,12 @@ async function llamaStatus(force) {
   if (lcLlamaOwn(set) && set.llamaStepUrl) slots.push(await llamaSlotStatus(set, 2, force));
   return { ok: true, slots };
 }
-// 設定頁燈號(v1.25.1):整理用的模型、聊天室翻譯用的模型
+// 設定頁燈號(v1.25.1):聊天室翻譯用的模型(v1.27.0 拿掉整理)
 //   c:g 綠 執行中 / y 黃 載入中或用到時才載入 / r 紅 沒有執行 / '' 灰 不需要啟動或沒有使用;t:說明
 async function extraLights() {
   const set = await lcLoad();
   const apiName = s => set.apiProvider === 'claude' ? s.apiModelClaude : set.apiProvider === 'gemini' ? s.apiModelGemini : s.apiModelOpenai;
   const out = {};
-  // 整理
-  if (set.sumAi === 'api') out.sum = { c: '', t: `整理用雲端 API(${apiName(sumSet(set)) || '未選模型'}),不需要啟動` };
-  else {
-    const s = sumSet(set), h = await llamaHealth(s), port = llamaPort(s);
-    const own = lcLlamaOwn(set);
-    if (set.llamaSumUrl && set.llamaSumSlot === 3)
-      out.sum = h === 'ok' ? { c: 'g', t: `整理用的本機 AI 執行中(另外啟動,連接埠 ${port})` }
-        : h === 'loading' ? { c: 'y', t: `整理用的本機 AI 載入中(連接埠 ${port})` }
-        : { c: 'y', t: `整理用的本機 AI 未執行;按「開始整理」時才啟動(連接埠 ${port})` };
-    else if (set.llamaSumUrl)
-      out.sum = { c: 'y', t: `整理時會暫時把連接埠 ${port} 換成整理用的模型(${set.sumFile}),整理完下次開始字幕時換回` };
-    else
-      out.sum = h === 'ok' ? { c: 'g', t: `整理用的本機 AI 執行中(連接埠 ${port},跟${s.slot === 2 || port !== llamaPort(set) ? '斷句 / 校正' : '翻譯'}共用)` }
-        : h === 'loading' ? { c: 'y', t: `整理用的本機 AI 載入中(連接埠 ${port})` }
-        : own ? { c: 'y', t: `整理用的本機 AI 未執行;按「開始整理」時才啟動(連接埠 ${port})` }
-        : { c: 'r', t: `整理用的本機 AI 沒有執行(${s.llamaUrl})` };
-  }
   // 聊天室翻譯
   if (!set.chatTr) out.chat = { c: '', t: '聊天室翻譯關閉' };
   else {
@@ -335,7 +319,7 @@ chrome.alarms.onAlarm.addListener(async a => {
   const set = await lcLoad();
   nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) });
   nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) + 1, slot: 2 });   // 斷句 / 校正用的(沒有啟動過就不動作)
-  nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) + 2, slot: 3 });   // 整理另外啟動的
+  nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) + 2, slot: 3 });   // 名詞搜尋另外啟動的
 });
 
 // 用 WebSocket 對服務送一個指令(關閉服務等)
@@ -392,7 +376,9 @@ async function start(tabId) {
   await ensureOffscreen();
   // 辨識模型的種類與來源(models.json 線上模型清單 / 自訂模型,v1.22.0)一起送給字幕服務
   const modelInfo = await modelInfoOf(set.model).catch(() => null);
-  chrome.runtime.sendMessage({ target: 'offscreen', type: 'start', tabId, streamId, settings: { ...set, modelInfo } });
+  const chanDicts = chanDictsFor(set);
+  sentChanDicts = chanDicts.join('\n');
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'start', tabId, streamId, settings: { ...set, modelInfo, chanDicts } });
 }
 
 // ---------- YouTube 字幕模式 ----------
@@ -554,11 +540,12 @@ const normWidth = s => String(s || '').replace(/[\uFF61-\uFF9F]+/g, m => m.norma
   .replace(/[\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
 
 // ---------- 頻道專用術語(v1.25.0):術語表裡 [頻道 名稱|@handle] 之後的術語只用在那個頻道,並優先於一般術語 ----------
-let curChan = { tabId: 0, site: '', names: [], ids: [], keys: [] };   // keys = names + ids(快取鍵、舊格式比對用)
+let curChan = { tabId: 0, site: '', names: [], ids: [], keys: [], title: '', cat: '', game: '' };   // keys = names + ids(快取鍵、舊格式比對用)
 const chanId = s => gNorm(s).replace(/^@/, '');
 // v1.25.1:平台 + 頻道名稱 + @handle / 頻道 ID 分開記
 //   YouTube:頁面的頻道名稱、@handle(網址或頻道連結)、頻道 ID(UC…);Twitch / TwitCasting:網址裡的帳號;其他:網域
-async function detectChannel(tabId, url) {
+// v1.26.0:另外讀直播標題與平台的遊戲分類(Twitch 分類、YouTube 影片下方的遊戲卡片),判斷目前的遊戲
+function urlChan(url) {
   let site = '', ids = [], names = [];
   try {
     const u = new URL(url), p = u.pathname.split('/').filter(Boolean);
@@ -567,51 +554,117 @@ async function detectChannel(tabId, url) {
     else if (/(^|\.)twitcasting\.tv$/.test(u.hostname)) { site = 'twitcasting'; if (p[0]) ids.push(p[0]); }
     else { site = 'other'; names.push(u.hostname.replace(/^www\./, '')); }
   } catch {}
-  const set = (n, i) => {
-    curChan = { tabId, site, names: [...new Set(n.filter(Boolean).map(gNorm))], ids: [...new Set(i.filter(Boolean).map(chanId))] };
-    curChan.keys = [...curChan.names, ...curChan.ids];
-  };
-  set(names, ids);
-  if (!/youtube\.com\/(watch|live)|twitch\.tv\/videos/.test(url)) return;
-  // YouTube(和 Twitch 回放)要讀頁面;還沒載入完成時再試幾次
-  for (let i = 0; i < 6 && curChan.tabId === tabId; i++) {
-    const r = await chrome.scripting.executeScript({ target: { tabId }, func: () => {
-      const q = s => document.querySelector(s);
-      const a = q('ytd-watch-metadata ytd-channel-name a') || q('#owner #channel-name a') || q('ytd-video-owner-renderer #channel-name a');
-      const href = (a && a.getAttribute('href')) || '';
-      const h = href.match(/\/(@[^/?#]+)/), c = href.match(/\/channel\/(UC[\w-]+)/);
-      const cid = q('meta[itemprop="channelId"]')?.getAttribute('content') || (c && c[1]) || '';
-      const tw = q('h1.tw-title');
-      return { names: [a && a.textContent.trim(), tw && tw.textContent.trim()].filter(Boolean), ids: [h && decodeURIComponent(h[1]), cid].filter(Boolean) };
-    } }).catch(() => null);
-    const got = r && r[0] && r[0].result;
-    if (got && (got.names.length || got.ids.length) && curChan.tabId === tabId) { set([...curChan.names, ...got.names], [...curChan.ids, ...got.ids]); return; }
-    await new Promise(res => setTimeout(res, 2500));
-  }
+  return { site, ids, names };
 }
+// 讀頁面:頻道名稱、@handle / 頻道 ID、遊戲分類、標題(頁面還沒載入完成時回傳空的)
+function pageChan() {
+  const q = s => document.querySelector(s), tx = e => (e && e.textContent || '').trim();
+  const a = q('ytd-watch-metadata ytd-channel-name a') || q('#owner #channel-name a') || q('ytd-video-owner-renderer #channel-name a');
+  const href = (a && a.getAttribute('href')) || '';
+  const h = href.match(/\/(@[^/?#]+)/), c = href.match(/\/channel\/(UC[\w-]+)/);
+  const cid = q('meta[itemprop="channelId"]')?.getAttribute('content') || (c && c[1]) || '';
+  // 遊戲分類:Twitch 直播 / 回放的分類連結;YouTube 說明欄的遊戲卡片
+  const cat = tx(q('a[data-a-target="stream-game-link"]')) || tx(q('[data-a-target="video-info-game-boxart-link"] p'))
+    || tx(q('ytd-rich-metadata-renderer #title')) || tx(q('ytd-game-details-renderer #title'))
+    || tx(q('yt-video-attribute-view-model .yt-video-attribute-view-model__title')) || tx(q('yt-video-attribute-view-model h1')) || '';
+  const tw = q('h1.tw-title');
+  const ytTitle = tx(q('ytd-watch-metadata h1')) || tx(q('#title h1'));
+  return { names: [tx(a), tx(tw)].filter(Boolean), ids: [h && decodeURIComponent(h[1]), cid].filter(Boolean), cat,
+           title: ytTitle || tx(q('[data-a-target="stream-title"]')) || tx(q('#movietitle')) || document.title };
+}
+async function readChan(tabId, url, tries = 6) {
+  const u = urlChan(url);
+  const out = { site: u.site, names: u.names, ids: u.ids, cat: '', title: '' };
+  for (let i = 0; i < tries; i++) {
+    const r = await chrome.scripting.executeScript({ target: { tabId }, func: pageChan }).catch(() => null);
+    const got = r && r[0] && r[0].result;
+    if (got) {
+      out.title = got.title || out.title; out.cat = got.cat || out.cat;
+      out.names = [...out.names, ...got.names]; out.ids = [...out.ids, ...got.ids];
+      // YouTube 要等頻道名稱出現;其他平台讀到一次就好(遊戲分類可能比較晚出現,再試一兩次)
+      if ((u.site !== 'youtube' || got.names.length || got.ids.length) && (got.cat || i >= 2)) break;
+    }
+    if (i + 1 < tries) await new Promise(res => setTimeout(res, 2500));
+  }
+  out.names = [...new Set(out.names.filter(Boolean))]; out.ids = [...new Set(out.ids.filter(Boolean))];
+  return out;
+}
+async function detectChannel(tabId, url) {
+  const u = urlChan(url);
+  const set = (n, i, extra = {}) => {
+    curChan = { ...curChan, ...extra, tabId, site: u.site, names: [...new Set(n.filter(Boolean).map(gNorm))], ids: [...new Set(i.filter(Boolean).map(chanId))] };
+    curChan.keys = [...curChan.names, ...curChan.ids];
+    curChan.game = curGameName();
+  };
+  set(u.names, u.ids, { title: '', cat: '' });
+  pushChanDicts();
+  const c = await readChan(tabId, url);
+  if (curChan.tabId === tabId) { set(c.names, c.ids, { title: c.title, cat: c.cat }); pushChanDicts(); }
+}
+// 綁定頻道的字典(v1.26.1):設定頁選的是通用字典;其他字典可以綁定頻道,開到那個頻道時疊加在通用字典上(頻道字典優先)
+function chanDictsFor(set, c = curChan) {
+  const out = [];
+  for (const [name, chs] of Object.entries(set.dictChans || {})) {
+    if (!name || name === set.dict || !Array.isArray(chs)) continue;
+    if (chs.some(ch => ch && (ch.site || ch.name || ch.id) && chanHit(ch, c))) out.push(name);
+  }
+  return out.sort();
+}
+let sentChanDicts = '';
+async function pushChanDicts() {
+  if (!(state.status === 'running' || state.status === 'connecting') || state.mode === 'cc') return;
+  const names = chanDictsFor(await lcLoad());
+  if (names.join('\n') === sentChanDicts) return;
+  sentChanDicts = names.join('\n');
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'chanDicts', names }).catch(() => {});
+}
+chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && (c.dictChans || c.dict)) pushChanDicts(); });
+
+// 目前的遊戲(v1.26.0):先看平台的遊戲分類,再看標題;名稱或關鍵字比對到最長的優先(與 FWhisperGUI 相同)
+function gameFind(games, text) {
+  const t = gNorm(text);
+  let best = null, bl = 0;
+  if (!t) return null;
+  for (const g of games || []) for (const w of [g.name, ...(g.kws || [])]) {
+    const x = gNorm(w);
+    if (x.length >= 2 && t.includes(x) && x.length > bl) { best = g; bl = x.length; }
+  }
+  return best;
+}
+function curGame() {
+  const games = glossary.games || [];
+  return gameFind(games, curChan.cat) || gameFind(games, curChan.title) || gameFind(games, state.title || '');
+}
+const curGameName = () => (curGame() || {}).name || '';
 // 術語的頻道條件:{site, name, id}(v1.25.1);平台不同就不用;有填 ID 就比 ID,有填名稱就比名稱(部分符合即可);
 // 都沒填 = 這個平台的所有頻道。舊格式(名稱陣列)比對名稱與 ID
-function chanHit(ch) {
-  if (Array.isArray(ch)) return ch.some(n => { const x = chanId(n); return x.length >= 2 && curChan.keys.some(y => y === x || (x.length >= 3 && y.includes(x))); });
+function chanHit(ch, c = curChan) {
+  const keys = c.keys || [...(c.names || []), ...(c.ids || [])];
+  if (Array.isArray(ch)) return ch.some(n => { const x = chanId(n); return x.length >= 2 && keys.some(y => y === x || (x.length >= 3 && y.includes(x))); });
   if (!ch) return false;
-  if (ch.site && ch.site !== curChan.site) return false;
+  if (ch.site && ch.site !== c.site) return false;
   const id = chanId(ch.id || ''), nm = gNorm(ch.name || '');
   if (!id && !nm) return !!ch.site;
-  if (id && curChan.ids.includes(id)) return true;
-  return nm.length >= 2 && curChan.names.some(y => y === nm || y.includes(nm) || (y.length >= 3 && nm.includes(y)));
+  if (id && (c.ids || []).includes(id)) return true;
+  return nm.length >= 2 && (c.names || []).some(y => y === nm || y.includes(nm) || (y.length >= 3 && nm.includes(y)));
 }
-// 目前要用的使用者術語:這個頻道的專用術語在前(同原文時取代一般術語),其他頻道的不用
+// 目前要用的使用者術語(v1.26.0):遊戲名詞 > 這個頻道的專用術語 > 一般術語(同原文時前面的優先),其他頻道的不用
 let termsMemo = { g: null, k: '', list: [] };
 function activeTerms() {
-  const k = curChan.site + ':' + curChan.keys.join('|');
+  const game = curGame();
+  const k = curChan.site + ':' + curChan.keys.join('|') + '#' + (game ? game.name : '');
   if (termsMemo.g === glossary && termsMemo.k === k) return termsMemo.list;
   const mine = [], all = [];
   for (const t of glossary.terms || []) {
     if (!t.ch || (Array.isArray(t.ch) && !t.ch.length)) all.push(t);
     else if (chanHit(t.ch)) mine.push(t);
   }
-  const seen = new Set(mine.map(t => gNorm(t.src)));
-  const list = [...mine, ...all.filter(t => !seen.has(gNorm(t.src)))];
+  const list = [], seen = new Set();
+  for (const t of [...(game ? game.terms.map(x => ({ ...x, game: game.name })) : []), ...mine, ...all]) {
+    const n = gNorm(t.src);
+    if (!n || seen.has(n)) continue;
+    seen.add(n); list.push(t);
+  }
   termsMemo = { g: glossary, k, list };
   return list;
 }
@@ -843,7 +896,7 @@ async function llamaCall(p, set) {
   if (set.llamaModel) body.model = set.llamaModel;
   const ctl = new AbortController();
   // 字幕要即時,15 秒沒回就放棄;聊天室不趕時間,且常排在字幕後面,放寬到 30 秒
-  // 整理(v1.20.0)一次處理很長的內容,由呼叫端指定 p.timeout
+  // 名詞搜尋一次處理很長的內容,由呼叫端指定 p.timeout
   const sec = p.timeout || (set.__chat ? 30 : 15);
   const to = setTimeout(() => ctl.abort(), sec * 1000);
   try {
@@ -1021,7 +1074,7 @@ chrome.storage.onChanged.addListener(() => trCache.clear());
 function cacheKey(text, lang, set) {
   const preset = set.engine === 'api' ? set.apiProvider + set.apiPreset : set.engine === 'llama' ? set.llamaModel + set.llamaPreset : '';
   // 頻道專用術語不同時譯文可能不同(v1.25.0)
-  return [set.engine, preset, set.targetLang, lang, curChan.site + ':' + curChan.keys.join(','), text].join('|');
+  return [set.engine, preset, set.targetLang, lang, curChan.site + ':' + curChan.keys.join(',') + '#' + curGameName(), text].join('|');
 }
 
 let capBusy = 0;   // 字幕翻譯進行中的數量;聊天室翻譯用同一引擎時會讓字幕先翻
@@ -1111,70 +1164,63 @@ function histUpdate(tabId, fn) {
   return histLock;
 }
 
-// ---------- 整理(v1.20.0):直播後依字幕做摘要、重點、時間軸與字典建議 ----------
-// 由整理頁(summary.html)一步一步呼叫;只在使用者按下「開始整理」時執行,不會自動跑
-function sumSet(set) {
+// ---------- 名詞搜尋 AI(v1.27.0):設定頁「遊戲名詞 → 搜尋名詞」用 ----------
+// v1.20〜1.26 的「整理」(直播字幕摘要)已拿掉:直播字幕聽錯、幻聽較多,摘要改用 FWhisperGUI 處理錄影檔;
+// 原本整理用的 AI 設定(sumAi、sumFile、sumSeparate、sumApiModel、sumBoost…)保留,改給名詞搜尋用
+function termAiSet(set) {
   if (set.sumAi === 'api') {
-    // 雲端:整理可以另外選模型(空白 = 跟翻譯的雲端 API 模型相同)
+    // 雲端:可以另外選模型(空白 = 跟翻譯的雲端 API 模型相同)
     const m = (set.sumApiModel || '').trim();
     if (!m) return set;
     const k = set.apiProvider === 'claude' ? 'apiModelClaude' : set.apiProvider === 'gemini' ? 'apiModelGemini' : 'apiModelOpenai';
     return { ...set, [k]: m };
   }
-  if (set.llamaSumUrl) return { ...set, llamaUrl: set.llamaSumUrl, llamaModel: set.llamaSumModel, slot: set.llamaSumSlot, __sum: true };
+  if (set.llamaSumUrl) return { ...set, llamaUrl: set.llamaSumUrl, llamaModel: set.llamaSumModel, slot: set.llamaSumSlot, __termAi: true };
   return stepSet(set, 'llama', set.sumModel, set.sumUrl);
 }
-// 整理用的 llama-server 啟動設定(另外選的模型不載入聲音模組)
-function sumBase(set) {
-  if (set.llamaSumUrl) return { ...set, llamaUrl: set.llamaSumUrl, llamaModelFile: set.sumFile, llamaModel: set.llamaSumModel, slot: set.llamaSumSlot, __sum: true };
-  const s = sumSet(set);
+// 名詞搜尋用的 llama-server 啟動設定(另外選的模型不載入聲音模組)
+function termAiBase(set) {
+  if (set.llamaSumUrl) return { ...set, llamaUrl: set.llamaSumUrl, llamaModelFile: set.sumFile, llamaModel: set.llamaSumModel, slot: set.llamaSumSlot, __termAi: true };
+  const s = termAiSet(set);
   return s.llamaStepUrl && slotOf(s) === 2 ? stepLlama(set) : set;
 }
 const PURE_FILE = /plamo|hy-?mt|sakura/i;
-async function sumInfo() {
+async function termAiInfo() {
   const set = await lcLoad();
-  const ai = set.sumAi === 'api' ? 'api' : 'llama', s = sumSet(set);
+  const ai = set.sumAi === 'api' ? 'api' : 'llama', s = termAiSet(set);
   const own = ai === 'llama' && lcLlamaOwn(set);
   const busy = state.status === 'running' || state.status === 'connecting';
   const file = own ? (set.llamaSumUrl ? set.sumFile : s.llamaStepUrl && slotOf(s) === 2 ? set.llamaStepFile : set.llamaModelFile) : '';
   // 另外選的模型要暫時換掉斷句 / 校正用的 llama-server:字幕進行中而且正在用它時不能換
   const swapBlocked = !!(set.llamaSumUrl && set.llamaSumSlot === 2 && busy && stepWanted(set));
   const pure = (!set.llamaSumUrl && pureStep(set, ai, s)) || (own && PURE_FILE.test(file));
-  // 加大 context:字幕停止中,或整理用的是另外啟動的 llama-server(不影響字幕)
+  // 加大 context:字幕停止中,或用的是另外啟動的 llama-server(不影響字幕)
   const boost = own && set.sumBoost && (!busy || set.llamaSumSlot === 3) ? Math.max(4096, Number(set.sumBoostCtx) || 32768) : 0;
   const ctx = ai === 'llama' && own ? (boost || Number(set.llamaCtx) || 4096) : 0;
-  // 一段最多幾個字:自訂 > 雲端 3 萬字 > 本機依 context 推算(日文約 1 字 1 token,留 2600 給指示與輸出)
-  const chunk = Number(set.sumChunk) > 0 ? Number(set.sumChunk)
-    : ai === 'api' ? 30000 : ctx ? Math.max(1200, Math.floor((ctx - 2600) * 0.8)) : 3000;   // 上限;實際每段大小再依詳細程度(整理頁)
-  const label = ai === 'api' ? `雲端 API(${set.apiProvider === 'claude' ? s.apiModelClaude : set.apiProvider === 'gemini' ? s.apiModelGemini : s.apiModelOpenai})`
+  const model = ai === 'api' ? (set.apiProvider === 'claude' ? s.apiModelClaude : set.apiProvider === 'gemini' ? s.apiModelGemini : s.apiModelOpenai)
+    : own ? file : s.llamaModel || '';
+  const label = ai === 'api' ? `雲端 API(${model})`
     : own ? `本機 AI(${file}${ctx ? ',context ' + ctx : ''}${set.llamaSumUrl ? (set.llamaSumSlot === 3 ? ',另外啟動在連接埠 ' + llamaPort({ llamaUrl: set.llamaSumUrl })
       : ',暫時換掉連接埠 ' + llamaPort({ llamaUrl: set.llamaSumUrl }) + ' 的模型') : ''})`
     : `本機 AI(${s.llamaUrl}${s.llamaModel ? ',' + s.llamaModel : ''})`;
-  // 提示詞(v1.23.0):model 給整理頁依模型大小自動選預設
-  const model = ai === 'api' ? (set.apiProvider === 'claude' ? s.apiModelClaude : set.apiProvider === 'gemini' ? s.apiModelGemini : s.apiModelOpenai)
-    : own ? file : s.llamaModel || '';
-  return { ok: true, ai, own, busy, pure, boost, ctx, chunk, label, swapBlocked, names: knownNames({ ...set, useGlossary: true }),
-           terms: (glossary.terms || []).map(t => t.src), targetLang: set.targetLang, language: set.language,
-           model, userChunk: Number(set.sumChunk) > 0, sumPreset: set.sumPreset || 'auto', sumDetail: set.sumDetail || 'standard',
-           sumExtra: set.sumExtra || '', sumLayout: set.sumLayout || 'full',
-           sumPMap: set.sumPMap || '', sumPOverview: set.sumPOverview || '', sumPThemes: set.sumPThemes || '' };
+  return { ok: true, ai, own, busy, pure, boost, ctx, label, swapBlocked, model, targetLang: set.targetLang, language: set.language };
 }
-async function sumPrepare() {
+async function termAiPrepare() {
   const set = await lcLoad();
-  const info = await sumInfo();
-  if (info.pure) return { ok: false, error: '整理要用通用模型(Qwen、Gemma 等);目前選到的是純翻譯模型,請到設定頁「整理」換模型' };
-  if (info.swapBlocked) return { ok: false, error: '字幕進行中,斷句 / 校正正在用連接埠 ' + (llamaPort(set) + 1) + ' 的模型,不能換成整理用的模型;'
-    + '請停止字幕後再整理,或在設定頁「整理」勾選「另外啟動一個 llama-server」' };
+  const info = await termAiInfo();
+  if (info.pure) return { ok: false, error: '名詞搜尋要用通用模型(Qwen、Gemma 等);目前選到的是純翻譯模型,請到設定頁「名詞搜尋 AI」換模型' };
+  if (info.swapBlocked) return { ok: false, error: '字幕進行中,斷句 / 校正正在用連接埠 ' + (llamaPort(set) + 1) + ' 的模型,不能換成名詞搜尋用的模型;'
+    + '請停止字幕後再搜尋,或在設定頁「名詞搜尋 AI」勾選「另外啟動一個 llama-server」' };
   if (info.ai !== 'llama' || !info.own || !set.llamaAutoStart) return { ok: true, info };
-  const base = sumBase(set);
+  const base = termAiBase(set);
   const r = await ensureLlama(info.boost ? { ...base, llamaCtx: info.boost } : base);
-  if (state.status === 'idle' || state.status === 'error') scheduleLlamaIdle();   // 整理完一段時間沒用就關閉
+  if (state.status === 'idle' || state.status === 'error') scheduleLlamaIdle();   // 搜尋完一段時間沒用就關閉
   return r.ok ? { ok: true, info } : r;
 }
-async function sumCall(p) {
+async function termAiCall(p) {
   const set = await lcLoad();
   const ai = set.sumAi === 'api' ? 'api' : 'llama';
-  const out = await aiCall({ timeout: 300, ...p }, sumSet(set), ai);
+  const out = await aiCall({ timeout: 300, ...p }, termAiSet(set), ai);
   return { ok: true, text: out };
 }
 
@@ -1281,9 +1327,27 @@ async function archChannel(a) {
 const archTitle = t => String(t || '').replace(/^\(\d+\)\s*/, '').replace(/\s*[-|]\s*(YouTube|Twitch|TwitCasting|ツイキャス)\s*$/, '').trim();
 
 // 字幕分頁換網址:重新判斷頻道(頻道專用術語,v1.25.0)
-chrome.tabs.onUpdated.addListener((tabId, info) => {
-  if (info.url && tabId === curChan.tabId && (state.status === 'running' || state.status === 'connecting')) detectChannel(tabId, info.url);
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (tabId !== curChan.tabId || !(state.status === 'running' || state.status === 'connecting')) return;
+  if (info.url) detectChannel(tabId, info.url);
+  // 標題變了(主播改標題、換遊戲):重新讀遊戲分類
+  else if (info.title && info.title !== curChan.title) readChan(tabId, tab.url || '', 2).then(c => {
+    if (curChan.tabId === tabId) { curChan.title = c.title || info.title; curChan.cat = c.cat || curChan.cat; curChan.game = curGameName(); }
+  });
 });
+
+// 設定頁「從目前分頁帶入」(v1.26.0):字幕進行中的分頁,沒有的話找最近用過的直播網站分頁
+async function chanOfTab() {
+  let tab = state.tabId ? await chrome.tabs.get(state.tabId).catch(() => null) : null;
+  if (!tab || !/^https?:/.test(tab.url || '')) {
+    const ts = await chrome.tabs.query({ url: ['*://*.youtube.com/*', '*://*.twitch.tv/*', '*://twitcasting.tv/*', '*://*.twitcasting.tv/*'] });
+    tab = ts.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
+  }
+  if (!tab) return { ok: false, error: '找不到直播分頁:請先開著直播頁面' };
+  const c = await readChan(tab.id, tab.url, 3);
+  const game = gameFind(glossary.games, c.cat) || gameFind(glossary.games, c.title);
+  return { ok: true, url: tab.url, ...c, game: game ? game.name : '' };
+}
 
 // 同一個分頁換到別的影片 / 頻道(YouTube 換頁不會重新載入):這一場先存起來,之後的字幕存到新網址的資料夾
 chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
@@ -2127,7 +2191,10 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
         });
     }
     else if (m.type === 'volEnded') volLost(m.tabId, m.vol);
-    else if (m.type === 'glossary') { glossary = { terms: m.terms || [], names: m.names || [] }; trCache.clear(); chrome.storage.session.set({ lcGlossary: glossary }); }
+    else if (m.type === 'glossary') {
+      glossary = { terms: m.terms || [], names: m.names || [], games: m.games || [], chanDicts: m.chanDicts || [] }; trCache.clear(); chrome.storage.session.set({ lcGlossary: glossary });
+      curChan.game = curGameName();   // 遊戲名詞更新後重新判斷目前的遊戲
+    }
     else if (m.type === 'ended') {
       // 不只看 busy:再問一次 offscreen,還有分頁在調音量就不關(關掉的話所有分頁的音量都會變回 100%)
       (m.busy ? Promise.resolve() : closeOffscreenIfIdle()).then(() => setState({ status: m.error ? 'error' : 'idle', text: m.text || '已停止' }));
@@ -2150,14 +2217,9 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     });
     return true;
   }
-  if (m.type === 'sumInfo') { sumInfo().then(reply, e => reply({ ok: false, error: e.message })); return true; }
-  if (m.type === 'sumPrepare') { sumPrepare().then(reply, e => reply({ ok: false, error: e.message })); return true; }
-  if (m.type === 'sumCall') { sumCall(m.p).then(reply, e => reply({ ok: false, error: e.message })); return true; }
-  if (m.type === 'sumSave') {
-    lcLoad().then(set => nativeCmd({ cmd: 'arch_extra', dir: (set.archiveDir || '').trim(), rel: m.rel, name: m.name, ext: '.summary.json', text: m.text }))
-      .then(reply);
-    return true;
-  }
+  if (m.type === 'termAiInfo') { termAiInfo().then(reply, e => reply({ ok: false, error: e.message })); return true; }
+  if (m.type === 'termAiPrepare') { termAiPrepare().then(reply, e => reply({ ok: false, error: e.message })); return true; }
+  if (m.type === 'termAiCall') { termAiCall(m.p).then(reply, e => reply({ ok: false, error: e.message })); return true; }
   if (m.type === 'archKey') { reply({ rel: archKey(m.url || ''), cur: arch && arch.tabId === m.tabId ? arch : null }); return false; }
   if (m.type === 'openHistory') { openHistory(m.view).then(reply, e => reply({ ok: false, error: e.message })); return true; }
   if (m.type === 'getPrevHistory') {
@@ -2172,7 +2234,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     return true;
   }
   if (m.type === 'arch') {
-    // 存檔瀏覽頁 / 整理頁(v1.21.0):搜尋、讀取、刪除、開啟檔案;網址先換算成資料夾再搜尋
+    // 存檔瀏覽頁 / 名詞搜尋(v1.21.0):搜尋、讀取、刪除、開啟檔案;網址先換算成資料夾再搜尋
     const ok = ['arch_search', 'arch_read', 'arch_delete', 'arch_open_file', 'arch_open'];
     if (!ok.includes(m.cmd)) { reply({ ok: false, error: '不支援的指令' }); return false; }
     lcLoad().then(set => {
@@ -2196,7 +2258,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       // 測試時沒有在轉錄,向服務讀取目前字典的術語(服務沒開就不帶術語)
       if (set.dict && state.status !== 'running') {
         const g = await wsCommand(set.serverUrl, { type: 'dict_glossary', name: set.dict }, 2000);
-        if (g.ok && g.type === 'glossary') glossary = { terms: g.terms || [], names: g.names || [] };
+        if (g.ok && g.type === 'glossary') glossary = { terms: g.terms || [], names: g.names || [], games: g.games || [] };
       }
       const lang = m.lang || (set.language !== 'auto' ? set.language : null);
       return translate(m.text, lang, { ...set, ...m.override, translate: true, skipSameLang: false });
@@ -2229,6 +2291,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       .then(list => reply({ ok: true, list }), e => reply({ ok: false, error: e.message }));
     return true;
   }
+  if (m.type === 'chanOfTab') { chanOfTab().then(reply, e => reply({ ok: false, error: e.message })); return true; }
   if (m.type === 'extraLights') { extraLights().then(reply, e => reply({ ok: false, error: e.message })); return true; }
   if (m.type === 'llamaStatus') { llamaStatus(!!m.force).then(reply, e => reply({ ok: false, error: e.message })); return true; }
   if (m.type === 'llamaStart' && m.slot) { llamaSlotStart(Number(m.slot)).then(reply); return true; }
@@ -2241,7 +2304,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     lcLoad().then(async set => {
       const r = await nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) });
       const r2 = await nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) + 1, slot: 2 });
-      await nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) + 2, slot: 3 });   // 整理另外啟動的
+      await nativeCmd({ cmd: 'llama_stop', port: llamaPort(set) + 2, slot: 3 });   // 名詞搜尋另外啟動的
       if (r.ok && r2.ok && r2.killed && r2.killed.length) r.text = (r.killed && r.killed.length ? '已關閉本地 AI(含斷句 / 校正用的)' : '已關閉斷句 / 校正用的本地 AI');
       return r;
     }).then(reply); return true;

@@ -166,6 +166,66 @@ const SUM_FORMAT = {
   condense: '只輸出 JSON,格式:\n{"summary":"…","keypoints":["…"]}'
 };
 
+// ---------- 直播類型(v1.26.0,與 FWhisperGUI 相同) ----------
+// 依標題的關鍵字判斷:ASMR → 歌回 → 遊戲 → 雜談(標題同時有好幾種時前面的優先,例:「歌枠&雑談」= 歌回);
+// 遊戲名詞檔的遊戲名稱 / 關鍵字、平台的遊戲分類也算遊戲;都沒有時讓 AI 看幾段字幕決定
+const SUM_TYPES = { chat: '雜談', song: '歌回', game: '遊戲', asmr: 'ASMR / 哄睡' };
+const SUM_TYPE_ORDER = ['asmr', 'song', 'game', 'chat'];
+const SUM_TYPE_KW = {
+  asmr: ['asmr', '囁き', 'ささやき', '耳かき', '添い寝', '寝かしつけ', '睡眠導入', '哄睡', '助眠', 'バイノーラル', 'binaural'],
+  song: ['歌枠', '歌回', 'うたわく', '歌配信', '歌謡', 'カラオケ', 'karaoke', 'singing', '弾き語り', '歌唱', '唱歌'],
+  game: ['ゲーム', '実況', 'プレイ', '初見', '攻略', '耐久', 'game', 'gaming', '遊戲', '遊玩'],
+  chat: ['雑談', '雜談', '朝活', 'マシュマロ', '棉花糖', '質問', '凸待ち', 'freetalk']
+};
+const SUM_TYPE_NOTES = {
+  chat: '這是雜談直播:著重在聊了哪些話題、棉花糖 / 留言問答的問題與回答、有趣的發言與名言、近況與告知事項。',
+  game: '這是遊戲實況{game}:著重在遊戲進度(到了哪裡、打倒了什麼、拿到什麼)、卡關與重試、劇情與角色帶來的反應、和聊天室的互動;'
+    + '驚呼聲(うわ、やばい之類)只在對應到具體事件時提到。遊戲裡的角色、地名、道具等專有名詞,有提供譯名的一律用譯名。',
+  song: '這是歌回:唱歌的部分不要摘要或翻譯歌詞,每一首歌各自一個段落,標題寫成「♪ 曲名 / 原唱」(不知道原唱就只寫曲名;'
+    + '辨識字幕常把歌詞聽錯,依聽得出來的歌詞片段與前後的 MC 判斷曲名),內容寫唱之前或之後聊到的事(選曲理由、感想);'
+    + 'MC(聊天)的部分照一般方式整理。',
+  asmr: '這是 ASMR / 哄睡直播:雜談常常斷斷續續、穿插在 ASMR 之間,請把散落在各處的雜談都收進來,不要只看開頭和結尾;'
+    + '同一個話題分散在好幾處時合併成一段,並註明大約的時間。ASMR 本身(耳かき、囁き、環境音等)簡短帶過,寫出做了哪些內容即可。'
+    + '零碎的短句、一直重複的句子多半是辨識錯誤,不要當成重點。'
+};
+const SUM_SONG_NOTE = 'songs:這段字幕裡唱的每一首歌(開始、結束時間,曲名,原唱;不知道原唱就空白;沒有唱歌就空陣列)。';
+const SUM_SONG_FORMAT = '只輸出 JSON,格式:\n{"songs":[{"start":"0:12:34","end":"0:16:20","title":"曲名","artist":"原唱"}],"sections":[{"start":"0:12:34","title":"…","content":"…"}]}';
+// 比對用正規化:NFKC、小寫、去空白(與背景的 gNorm 相同)
+const sumNorm = s => String(s || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+// 名稱或關鍵字比對到最長的遊戲(2 字以上)
+function sumGameFind(games, text) {
+  const t = sumNorm(text);
+  let best = null, bl = 0;
+  if (!t) return null;
+  for (const g of games || []) for (const w of [g.name, ...(g.kws || [])]) {
+    const x = sumNorm(w);
+    if (x.length >= 2 && t.includes(x) && x.length > bl) { best = g; bl = x.length; }
+  }
+  return best;
+}
+const sumGameByName = (games, name) => (games || []).find(g => sumNorm(g.name) === sumNorm(name)) || sumGameFind(games, name);
+// 標題 / 遊戲分類 → { type, game };判斷不出來 type 是空字串
+function sumDetectType(title, games, cat) {
+  const t = sumNorm(title), g = sumGameFind(games, cat) || sumGameFind(games, title);
+  for (const k of SUM_TYPE_ORDER) {
+    if (k === 'game' && g) return { type: 'game', game: g.name };
+    if (SUM_TYPE_KW[k].some(w => t.includes(sumNorm(w)))) return { type: k, game: k === 'game' && cat ? cat : '' };
+  }
+  // 標題沒有關鍵字、但平台有遊戲分類(不是雜談類的分類)
+  if (cat && !/just chatting|chatting|雑談|雜談|asmr|music|音楽|歌/i.test(cat)) return { type: 'game', game: cat };
+  return { type: '', game: '' };
+}
+const SUM_TYPE_PROMPT = '你是直播類型判斷助手。依標題與字幕節錄判斷這場直播的類型:\n'
+  + '- chat:雜談、聊天、棉花糖問答\n- song:歌回(主要在唱歌)\n- game:遊戲實況\n- asmr:ASMR、哄睡、助眠\n'
+  + 'game 是遊戲名稱(用官方名稱;不是遊戲實況或看不出來就空白)。\n只輸出 JSON:{"type":"chat","game":""}';
+// 遊戲名詞候選(AI 掃字幕):{game}、{lang}
+const SUM_GAME_SCAN = '你是遊戲名詞助手。下面是「{game}」遊戲實況的語音辨識字幕(可能有同音字、名詞聽錯)。\n'
+  + '列出字幕裡出現的這款遊戲的專有名詞:角色、敵人、地名、道具、技能、系統用語等。\n'
+  + '- src:正確的原文寫法(遊戲裡的官方寫法)\n- tr:常用的{lang}譯名(官方譯名優先;沒有就用玩家常用的譯法)\n'
+  + '- type:角色 / 地名 / 道具 / 技能 / 用語 / 其他\n- heard:字幕裡出現、跟 src 不同的聽錯寫法(沒有就空陣列)\n'
+  + '只列字幕裡真的有出現的、確定屬於這款遊戲的名詞;一般日常用語、主播或聊天室的名字不要列;不確定的不要列。\n'
+  + '只輸出 JSON:{"items":[{"src":"…","tr":"…","type":"角色","heard":[]}]}';
+
 // 組出實際送出的提示詞:自訂(有填)> 預設;再接補充要求與 JSON 格式
 // o.custom = { map, overview, themes }(設定頁的自訂提示詞)
 function sumBuildPrompt(kind, o) {
@@ -180,6 +240,10 @@ function sumBuildPrompt(kind, o) {
   };
   let s = tpl.replace(/\{(lang|part|total|sections|secLen|overview|keypoints|themes|obs|names)\}/g, k => vals[k]);
   s = s.replace(/\n{3,}/g, '\n\n').trim();
+  // v1.26.0:直播類型的重點、這段出現的專有名詞譯名(遊戲名詞、術語表)
+  if (kind !== 'condense' && SUM_TYPE_NOTES[o.type]) s += '\n\n直播類型:' + SUM_TYPE_NOTES[o.type].replace('{game}', o.game ? `「${o.game}」` : '');
+  if (o.gloss && o.gloss.length) s += '\n\n專有名詞的譯名(字幕裡出現這些原文時,用右邊的譯名):\n' + o.gloss.map(([a, b]) => `- ${a} => ${b}`).join('\n');
   if (kind !== 'condense' && String(o.extra || '').trim()) s += '\n\n補充要求:\n' + String(o.extra).trim();
+  if (kind === 'map' && o.type === 'song') return s + '\n\n' + SUM_SONG_NOTE + '\n' + SUM_SONG_FORMAT;
   return s + '\n\n' + SUM_FORMAT[kind];
 }

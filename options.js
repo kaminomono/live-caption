@@ -136,7 +136,7 @@ $('sepRecheck').onclick = () => { Srv.close(); probe(); };
 
 // ---------- 上方的模型燈號(v1.25.0):綠 = 已啟動、黃 = 載入中 / 會在開始字幕時載入、紅 = 沒有執行、灰 = 沒有使用 ----------
 const LIGHTS = [['asr', '辨識', '轉錄'], ['tr', '翻譯 AI', '翻譯'], ['step', '斷句 / 校正 AI', '斷句與校正'], ['sep', '人聲分離', '轉錄'],
-                ['sum', '整理', '整理'], ['chat', '聊天室翻譯', '聊天室']];
+                ['chat', '聊天室翻譯', '聊天室']];
 for (const [k, name, sec] of LIGHTS) {
   const sp = document.createElement('span'); sp.className = 'lt'; sp.id = 'lt_' + k;
   sp.innerHTML = '<i></i>'; sp.append(name); sp.onclick = () => goSec(sec);
@@ -162,8 +162,8 @@ async function lightsPoll() {
   if (!document.hidden) {
     const [h, ls, ex] = await Promise.all([srvPeek(), chrome.runtime.sendMessage({ type: 'llamaStatus' }).catch(() => null),
                                            chrome.runtime.sendMessage({ type: 'extraLights' }).catch(() => null)]);
-    // 整理 / 聊天室翻譯(v1.25.1):由背景依設定判斷
-    for (const k of ['sum', 'chat']) light(k, ex && ex.ok && ex[k] ? ex[k].c : '', ex && ex.ok && ex[k] ? ex[k].t : '背景沒有回應');
+    // 聊天室翻譯(v1.25.1):由背景依設定判斷(v1.27.0 拿掉整理)
+    for (const k of ['chat']) light(k, ex && ex.ok && ex[k] ? ex[k].c : '', ex && ex.ok && ex[k] ? ex[k].t : '背景沒有回應');
     // 辨識:字幕服務 + 辨識模型
     if (!h) light('asr', 'r', '字幕服務沒有執行');
     else if (h.loaded) light('asr', 'g', `辨識模型已載入:${h.loaded}` + (h.speech_id ? `(${h.speech_id})` : ''));
@@ -546,7 +546,7 @@ async function llamaScan() {
     const o = document.createElement('option'); o.value = scur; o.textContent = scur + '(找不到檔案)'; ss.appendChild(o);
   }
   ss.value = scur;
-  // 整理用的模型(v1.20.1)
+  // 名詞搜尋用的模型(v1.20.1 整理用的模型,v1.27.0 改給名詞搜尋)
   const su = $('sumFile'), sucur = su.value;
   su.textContent = '';
   const u0 = document.createElement('option'); u0.value = ''; u0.textContent = '(跟斷句 / 校正相同)'; su.appendChild(u0);
@@ -753,7 +753,7 @@ $('archBrowse').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL(
 $('archiveDir').addEventListener('change', () => setTimeout(archInfo, 300));
 setTimeout(archInfo, 800);   // 等設定值載入後再讀
 
-// ---------- 整理(v1.20.0) ----------
+// ---------- 名詞搜尋 AI(v1.20.0 整理的 AI 設定,v1.27.0 改給名詞搜尋) ----------
 function sumShow() {
   const own = $('sumAi').value === 'llama' && llamaOwn();
   document.querySelectorAll('.sumLlama').forEach(d => d.style.display = $('sumAi').value === 'llama' && !own ? '' : 'none');
@@ -765,43 +765,11 @@ function sumShow() {
   let port = 8080;
   try { port = Number(new URL($('llamaUrl').value).port) || 80; } catch {}
   $('sumOwnText').textContent = other
-    ? `實際使用:${sf}(${$('sumSeparate').checked ? '另外啟動在連接埠 ' + (port + 2) : '整理時暫時換掉連接埠 ' + (port + 1) + ' 的模型'})`
+    ? `實際使用:${sf}(${$('sumSeparate').checked ? '另外啟動在連接埠 ' + (port + 2) : '搜尋時暫時換掉連接埠 ' + (port + 1) + ' 的模型'})`
     : '實際使用:內建啟動的「斷句 / 校正用的模型」' + (step ? `(${step}${ownStepFile() ? '' : ',跟翻譯相同'})` : '(尚未選擇)');
-  if (own && /plamo|hy-?mt|sakura/i.test(other ? sf : step)) $('sumOwnText').textContent += '  ⚠ 這是純翻譯模型,做不到整理';
+  if (own && /plamo|hy-?mt|sakura/i.test(other ? sf : step)) $('sumOwnText').textContent += '  ⚠ 這是純翻譯模型,做不到名詞搜尋';
 }
 ['sumAi', 'llamaAutoStart', 'llamaLaunch', 'llamaModelFile', 'llamaStepFile', 'sumFile', 'sumSeparate', 'llamaUrl']
   .forEach(id => $(id).addEventListener('change', sumShow));
 setTimeout(sumShow, 800);
 
-// ---------- 整理的提示詞(v1.23.0):依模型大小自動選預設;進階可自訂 ----------
-function sumModelName() {
-  if ($('sumAi').value === 'api') return '';
-  if (llamaOwn()) return $('sumFile').value || ownStepFile() || $('llamaModelFile').value;
-  return $('sumModel').value || $('segModel').value || $('llamaModel').value;
-}
-function sumPresetNow() {
-  return $('sumPreset').value !== 'auto' ? $('sumPreset').value : sumPresetFor($('sumAi').value, sumModelName());
-}
-function sumPresetShow() {
-  const p = sumPresetNow(), n = sumModelName();
-  $('sumPresetHint').textContent = $('sumPreset').value === 'auto'
-    ? `目前判斷:${SUM_PRESETS[p].label.replace(/\s*\(.*/, '')}` + (n && $('sumAi').value !== 'api' ? `(${n.split(/[\\/]/).pop()}${sumModelSize(n) ? ',' + sumModelSize(n) + 'B' : ',看不出大小'})` : '')
-    : '';
-}
-['sumAi', 'sumPreset', 'sumFile', 'sumModel', 'llamaModelFile', 'llamaStepFile', 'llamaLaunch', 'llamaAutoStart']
-  .forEach(id => $(id).addEventListener('change', sumPresetShow));
-setTimeout(sumPresetShow, 900);
-$('sumFields').textContent = Object.entries(SUM_FIELDS).map(([k, v]) => `${k} ${v}`).join(';');
-const SUM_P = { sumPMap: 'map', sumPOverview: 'overview', sumPThemes: 'themes' };
-function sumPromptSet(vals, msg) {
-  for (const id of Object.keys(SUM_P)) { $(id).value = vals[SUM_P[id]] || ''; $(id).dispatchEvent(new Event('change')); }
-  $('sumPromptMsg').textContent = msg; setTimeout(() => $('sumPromptMsg').textContent = '', 3000);
-}
-$('sumPromptFill').onclick = () => {
-  if (Object.keys(SUM_P).some(id => $(id).value.trim()) && !confirm('會蓋掉目前自訂的提示詞,確定嗎?')) return;
-  const p = sumPresetNow();
-  sumPromptSet(SUM_TEMPLATES[p], '已填入「' + SUM_PRESETS[p].label.replace(/\s*\(.*/, '') + '」的預設');
-};
-$('sumPromptClear').onclick = () => sumPromptSet({}, '已清空,改用預設');
-// 有自訂提示詞時展開進階區塊,提醒正在使用
-setTimeout(() => { if (Object.keys(SUM_P).some(id => $(id).value.trim())) $('sumAdv').open = true; }, 900);

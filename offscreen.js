@@ -17,6 +17,11 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.target !== 'offscreen') return;
   if (m.type === 'start') start(m.tabId, m.streamId, m.settings).catch(e => end('擷取失敗:' + e.message, true));
   else if (m.type === 'stop') end('已停止');
+  else if (m.type === 'chanDicts') {
+    // 綁定目前頻道的字典(v1.26.1):記下來(重新連線時也帶),連線中就馬上告訴服務
+    chanDicts = m.names || [];
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'chan_dicts', names: chanDicts }));
+  }
   else if (m.type === 'restartDone') { restartAsked = false; failSince = Date.now(); if (running && !ws) connect(); }
   // ---- 音量 ----
   else if (m.type === 'has') { reply({ has: caps.has(m.tabId) }); return; }
@@ -83,8 +88,10 @@ function release(tabId, force = false) {
   caps.delete(tabId);
 }
 
+let chanDicts = [];
 async function start(tabId, streamId, set) {
   settings = set;
+  chanDicts = set.chanDicts || [];
   const c = await capture(tabId, streamId);
   capTab = tabId;
   // 同一個擷取(音量先開、之後開字幕)只載入一次,避免重複註冊 worklet
@@ -112,7 +119,7 @@ function connect() {
   openTimer = setTimeout(() => { if (ws === me) { try { me.close(); } catch {} me.onclose = null; ws = null; retry('字幕服務沒有回應,重新連線中…'); } }, 10000);
   ws.onopen = () => {
     ws.send(JSON.stringify({
-      type: 'start', model: settings.model, compute_type: settings.computeType, language: settings.language, dict: settings.dict,
+      type: 'start', model: settings.model, compute_type: settings.computeType, language: settings.language, dict: settings.dict, chan_dicts: chanDicts,
       partial: settings.partial, context: settings.context, silence_ms: settings.silenceMs,
       haas_keywords: settings.haasKeywords, haas_mode: settings.haasMode, model_info: settings.modelInfo || null,
       max_sec: settings.maxSec, vad_threshold: settings.vadThreshold,
@@ -129,7 +136,7 @@ function connect() {
       post('error', { msg: m.msg });
       if (m.fatal) failSince = Date.now() - 30000;   // 服務自己回報卡住:不用等 30 秒
     }
-    else if (m.type === 'glossary') post('glossary', { terms: m.terms, names: m.names });
+    else if (m.type === 'glossary') post('glossary', { terms: m.terms, names: m.names, games: m.games || [], chanDicts: m.chan_dicts || [] });
   };
   ws.onclose = () => { if (ws !== me) return; clearTimeout(openTimer); ws = null; if (running) retry('等待字幕服務…(3 秒後重試)'); };
   ws.onerror = () => {};

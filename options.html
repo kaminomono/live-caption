@@ -20,6 +20,18 @@
   .hint { color: #888; font-size: 12px; margin: 2px 0 6px 160px; }
   .msg { font-size: 12px; color: #9ccc65; } .msg.bad { color: #ef5350; }
   .eng, .prov { display: none; } .eng.on, .prov.on { display: block; }
+  /* 字典編輯器的區段列(頻道區段、遊戲;v1.26.0) */
+  .secbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; align-items: center; }
+  .secbar .chip { padding: 4px 10px; border-radius: 14px; border: 1px solid #444; background: #262626; color: #ccc; }
+  .secbar .chip.on { background: #1565c0; border-color: #1565c0; color: #fff; } .secbar .chip small { color: #9ab; } .secbar .chip.on small { color: #dde; }
+  .secbox { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: flex-end; background: #1f2a38; padding: 8px 10px; border-radius: 4px; margin-bottom: 8px; }
+  #dchan { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: #aaa; margin: 2px 0 6px; }
+  #dchan:empty { display: none; } #dchan .chip { padding: 2px 8px; border-radius: 12px; background: #263238; color: #cfd8dc; }
+  #dchan .chip button { padding: 0 4px; margin-left: 4px; background: none; color: #90a4ae; }
+  #dchan .general { color: #81c784; } .gsearch { background: #1b2430; border: 1px solid #2c3e50; border-radius: 4px; padding: 8px 10px; margin-bottom: 8px; }
+  .gsearch label.ck { margin-right: 12px; font-size: 13px; } .gsearch textarea { width: 100%; min-height: 44px; font-size: 12px; }
+  .gsearch .prog { font-size: 12px; color: #9ab; white-space: pre-line; margin: 4px 0; } .gsearch td small { color: #8a9; }
+  .secbox .secf { display: flex; flex-direction: column; font-size: 12px; color: #aaa; gap: 2px; } .secbox .hint { flex-basis: 100%; }
   #saved { position: fixed; bottom: 16px; right: 16px; background: #2e7d32; padding: 4px 10px; border-radius: 3px; opacity: 0; transition: opacity .3s; z-index: 9; }
   /* v1.25.0:上方列的存檔瀏覽、模型燈號、右上角更新;左側章節導覽 */
   nav { align-items: center; padding-right: 12px; }
@@ -376,50 +388,23 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
 檔名是開始時間,例如 2026-12-17_200000.jsonl;有新句子後約 15 秒內存一次,停止或關閉分頁時馬上存。
 歷史面板本身仍在關閉分頁、關閉瀏覽器時清空,存檔不受影響。</div>
 
-<h2>整理(直播後摘要)</h2>
-<div class="hint">在歷史面板按「整理」開啟整理頁,按「開始整理」才會執行:整體摘要(結論 + 重點條列)、內容時間軸(時段、主題、內容摘要);
-完整版另有主題分析與整體觀察。</div>
-<div class="row"><label>整理用的 AI</label><select id="sumAi">
+<h2>名詞搜尋 AI</h2>
+<div class="hint">「修正字典 → 遊戲名詞 → 🔍 搜尋名詞」用的 AI:依知識列出名詞,或從 Wikipedia、Wiki 網頁、字幕存檔挑出名詞與譯名;雲端模型列的名詞較準。<br>
+直播後的摘要請用 FWhisperGUI 處理錄影檔(離線轉錄比直播字幕準確,v1.27.0 起拿掉直播字幕的「整理」)。</div>
+<div class="row"><label>名詞搜尋用的 AI</label><select id="sumAi">
   <option value="llama">本機 AI</option>
   <option value="api">雲端 API(上方翻譯的雲端 API 設定)</option></select></div>
 <div class="row sumLlama"><label>模型</label><input type="text" id="sumModel" placeholder="空白 = 跟校正設定相同"></div>
 <div class="row sumLlama"><label>本機 AI 位址</label><input type="text" id="sumUrl" placeholder="空白 = 跟校正設定相同"></div>
-<div class="row sumOwn"><label>整理用的模型</label><select id="sumFile"><option value="">(跟斷句 / 校正相同)</option></select></div>
+<div class="row sumOwn"><label>名詞搜尋用的模型</label><select id="sumFile"><option value="">(跟斷句 / 校正相同)</option></select></div>
 <div class="row sumOwn"><label></label><span id="sumOwnText" class="hint" style="margin:0;color:#8bc34a"></span></div>
 <div class="row sumOwn sumFileOpt"><label>另外啟動一個 llama-server</label><input type="checkbox" id="sumSeparate">
-  <span class="hint" style="margin:0">不勾(預設):整理時暫時換掉斷句 / 校正用的 llama-server(連接埠 +1),下次開始字幕自動換回,不多佔顯示卡記憶體,但字幕進行中不能用另選的模型整理。
-  勾選:另外啟動在連接埠 +2,字幕進行中也能整理,但三個模型同時佔顯示卡記憶體(顯示卡記憶體夠大再用)</span></div>
+  <span class="hint" style="margin:0">不勾(預設):搜尋時暫時換掉斷句 / 校正用的 llama-server(連接埠 +1),下次開始字幕自動換回,不多佔顯示卡記憶體,但字幕進行中不能用另選的模型搜尋。
+  勾選:另外啟動在連接埠 +2,字幕進行中也能搜尋,但三個模型同時佔顯示卡記憶體(顯示卡記憶體夠大再用)</span></div>
 <div class="row sumApi"><label>雲端模型</label><input type="text" id="sumApiModel" placeholder="空白 = 跟上方雲端 API 的模型相同"></div>
-<div class="row sumOwn"><label>整理時加大 context</label><input type="checkbox" id="sumBoost">
+<div class="row sumOwn"><label>搜尋時加大 context</label><input type="checkbox" id="sumBoost">
   <input type="number" id="sumBoostCtx" min="4096" max="131072" step="4096" style="width:90px">
-  <span class="hint" style="margin:0">用這個 context 重新載入整理用的模型(字幕停止中,或另外啟動時),段數變少、前後文較連貫;下次開始字幕時自動換回</span></div>
-<div class="row"><label>結構</label><select id="sumLayout">
-  <option value="full">完整版(整體摘要、內容時間軸、主題分析、整體觀察)</option>
-  <option value="compact">精簡版(整體摘要、內容時間軸;少一次 AI 呼叫)</option>
-</select><span class="hint" style="margin:0">整理頁也可以直接切換</span></div>
-<div class="row"><label>詳細程度</label><select id="sumDetail">
-  <option value="brief">簡短(每段放到最大,摘要較短)</option>
-  <option value="standard">標準</option>
-  <option value="detailed">詳細(每段切小、寫得更多,花的時間較長)</option>
-</select></div>
-<div class="row"><label>提示詞</label><select id="sumPreset">
-  <option value="auto">自動(依模型)</option>
-  <option value="small">小型本機模型(10B 以下:Qwen3.5-9B、Gemma 4 E4B / 12B 等)</option>
-  <option value="medium">中大型本機模型(20B 以上:Gemma 4 26B、Qwen3.5-27B 等)</option>
-  <option value="cloud">雲端模型(GPT、Claude、Gemini)</option>
-</select><span class="hint" style="margin:0" id="sumPresetHint"></span></div>
-<div class="row"><label>每段最多幾個字</label><input type="number" id="sumChunk" min="0" max="200000" step="500" style="width:90px">
-  <span class="hint" style="margin:0">0 = 自動(依詳細程度與提示詞:小型本機 標準約 6000 字 ≈ 20 分鐘、詳細約 3000 字;不超過 context 放得下的量);長直播會自動分段整理再合併</span></div>
-<div class="row"><label>補充要求</label><textarea id="sumExtra" style="height:48px" placeholder="例:多寫遊戲進度與關卡名稱;列出聊到的歌曲"></textarea></div>
-<details id="sumAdv" style="margin:6px 0 6px 4px"><summary style="cursor:pointer;color:#bbb">進階:自訂提示詞</summary>
-  <div class="hint" style="white-space:normal">空白 = 用上方「提示詞」的預設。按「填入預設」把目前的預設放進來再修改。JSON 格式說明會自動接在後面,不用寫。
-    可用的替換欄位:<span id="sumFields"></span></div>
-  <div class="row"><label>分段整理<br><span class="hint" style="margin:0">(內容時間軸)</span></label><textarea id="sumPMap" style="height:160px" spellcheck="false"></textarea></div>
-  <div class="row"><label>整體摘要</label><textarea id="sumPOverview" style="height:130px" spellcheck="false"></textarea></div>
-  <div class="row"><label>主題分析與<br>整體觀察</label><textarea id="sumPThemes" style="height:130px" spellcheck="false"></textarea></div>
-  <div class="row"><label></label><button id="sumPromptFill" class="gray">填入預設</button><button id="sumPromptClear" class="gray">清空(改回預設)</button>
-    <span class="msg" id="sumPromptMsg"></span></div>
-</details>
+  <span class="hint" style="margin:0">用這個 context 重新載入名詞搜尋用的模型(字幕停止中,或另外啟動時),一次能讀較多網頁 / 字幕內容;下次開始字幕時自動換回</span></div>
 <div class="hint">要用通用模型(Qwen、Gemma 等),純翻譯模型(PLaMo、HY-MT、Sakura)做不到。Gemma 4 E4B 支援到 128K context,context 32K 約多佔 1.8 GB 顯示卡記憶體。</div>
 
 <h2>聊天室 / 留言翻譯(YouTube、TwitCasting、Twitch)</h2>
@@ -510,7 +495,7 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
   <div id="dmain">
     <div id="dbar">
       <span id="dname">-</span>
-      <span class="seg"><button id="vTable" class="on">表格</button><button id="vText">純文字</button><button id="vTerms">翻譯術語表</button></span>
+      <span class="seg"><button id="vTable" class="on">表格</button><button id="vText">純文字</button><button id="vTerms">翻譯術語表</button><button id="vGames">遊戲名詞</button></span>
       <input type="text" id="dFilter" placeholder="篩選…" style="flex:0 0 160px">
       <button class="gray" id="dAdd">＋ 新增規則</button>
       <button class="gray" id="dSugg" title="字幕中疑似聽錯的字典詞,確認後才加入">誤聽建議</button>
@@ -519,6 +504,7 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
       <button class="gray" id="dRevert">放棄修改</button>
       <button id="dSave">儲存 (Ctrl+S)</button>
     </div>
+    <div id="dchan"></div>
     <div id="dsugg" style="display:none"></div>
     <div id="dbody"><div id="dempty">請從左側選擇或新增字典</div></div>
     <div id="dstatus"></div>
@@ -527,7 +513,7 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
 
 <script src="defaults.js"></script>
 <script src="srv.js"></script>
-<script src="sum-prompts.js"></script>
 <script src="options.js"></script>
+<script src="game-search.js"></script>
 <script src="dict-editor.js"></script>
 </body></html>
