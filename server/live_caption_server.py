@@ -12,7 +12,7 @@ FW_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "
 MODEL_DIR = os.path.join(FW_DIR, "models")
 DICT_DIR = os.path.join(FW_DIR, "dicts")
 CONFIG_PATH = os.path.join(HERE, "server_config.json")
-SERVER_VERSION = "1.11.0"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
+SERVER_VERSION = "1.11.1"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
 SR = 16000
 
 DEFAULT_CONFIG = {
@@ -26,15 +26,6 @@ DEFAULT_CONFIG = {
     "cpu_threads": 0,            # 推論用 CPU 執行緒,0 = 自動(GPU 時 4、純 CPU 時邏輯核心的一半)
     "low_priority": True,        # 服務與 Haas 以「低於正常」優先序執行,避免拖慢遊戲 / 瀏覽器
 }
-
-# Whisper 在無聲、純音樂時常產生的片尾幻覺:只有「整句就是這些」且實際語音不足 1 秒時才丟棄,
-# 主播真的說「ご視聴ありがとうございました」時(語音夠長)會保留
-OUTRO_ARTIFACTS = ["ご視聴ありがとうございました", "ご視聴ありがとうございます", "ご清聴ありがとうございました",
-                   "ご覧いただきありがとうございました", "チャンネル登録お願いします", "チャンネル登録をお願いします",
-                   "チャンネル登録よろしくお願いします", "thanks for watching", "thank you for watching",
-                   "please subscribe", "謝謝觀看", "感謝收看"]
-# 字幕組浮水印類幻覺,只要出現就丟棄(正常直播不會說)
-ALWAYS_GARBAGE = ["請不吝點贊訂閱", "字幕由", "Amara.org", "字幕志願者", "中文字幕", "MING PAO"]
 
 
 def log(*a):
@@ -958,36 +949,64 @@ def vad_segments(audio, silence_ms, threshold):
     return [(t["start"], t["end"]) for t in ts]
 
 
-PUNCT_TAIL = re.compile(r"[\s。、．，.,!！?？…~～]+$")
+# ---------- 辨識幻覺過濾(與 FWhisperGUI 相同的規則) ----------
+# 以「這段時間內人說不說得出來」判斷,門檻都由語速推算:
+#   全形字(中日韓)算 1、半形字算 0.5;一般說話約每秒 7~10 字,很快的約 14 字
+MAX_RATE = 20.0       # 每秒超過這個字數,不可能是真的說話
+LOOP_RATE = 10.0      # 重複的內容用較低的標準:一直重複還說得比這快,就是解碼迴圈
+RATE_SLACK = 1.5      # 時間戳可能偏短,計算時多給幾秒
+SIGNOFF_RATE = 14.0   # 說完一句片尾問候最快的語速
+# 字幕檔的製作者標示,正常說話不會出現
+CREDIT_MARKS = ("字幕由", "字幕志願者", "中文字幕", "請不吝點贊訂閱", "Amara.org", "MING PAO")
+# 片尾問候:安靜片段常被腦補成這些;整句都是才算
+SIGNOFF = re.compile(
+    r"(最後まで)?ご(視聴|清聴|覧)(いただき|頂き)?(まして)?(誠に|本当に)?(ありがとう|有難う)ござい(ます|ました)"
+    r"|(チャンネル|高評価|と|の|も|を|ご)*登録(と|も|を|の|高評価|ぜひ|どうぞ)*(よろしく)?お(願い|ねがい)(いた)?します"
+    r"|thank(s|you)(somuch|all)?for(watching|viewing)|please(likeand)?subscribe"
+    r"|(謝謝|感謝)(大家|各位|您)?的?(觀看|收看|收聽)", re.I)
+# 只有一個平假名時,這些可能是真的應聲或語氣,保留
+LONE_KANA_OK = set("あいうえおんねなよわふへは")
+
+
+def speech_units(s):
+    return sum(1.0 if unicodedata.east_asian_width(c) in "WF" else 0.5 for c in s)
+
+
+def repeat_run(s):
+    """找最長的連續重複區段,回傳 (區段文字, 一次重複的長度);至少重複 5 次才算,沒有回傳 ("", 0)"""
+    best = ("", 0)
+    for p in range(1, len(s) // 5 + 1):
+        start = 0
+        for i in range(p, len(s) + 1):
+            if i < len(s) and s[i] == s[i - p]: continue
+            if i - start >= p * 5 and i - start > len(best[0]): best = (s[start:i], p)
+            start = i - p + 1
+    return best
+
+
+def garbage_reason(text, audio_sec=None, speech_sec=None):
+    """是辨識幻覺時回傳原因,否則 None。audio_sec = 這段的長度;speech_sec = VAD 判定的實際語音秒數(None = 不確定)"""
+    t = text.strip()
+    core = "".join(c for c in t if c.isalnum() or c == "ー")
+    if not core.strip("ー"): return "只有標點"
+    if any(m in t for m in CREDIT_MARKS): return "字幕組浮水印"
+    if len(core) == 1 and "ぁ" <= core <= "ん" and core not in LONE_KANA_OK: return "單獨一個助詞"
+    # 不知道實際語音秒數時(暫定字幕、VAD 判斷沒有人聲的段落)也丟掉
+    if SIGNOFF.fullmatch(core) and (speech_sec is None or speech_sec < speech_units(core) / SIGNOFF_RATE):
+        return "片尾幻覺"
+    run, period = repeat_run(core)
+    if period == 1 and len(run) >= 15 and len(run) >= len(core) * 0.8: return "一直重複同一個字"
+    if audio_sec:
+        if run and speech_units(run) > LOOP_RATE * (audio_sec + RATE_SLACK): return "解碼迴圈(同一片段重複)"
+        if speech_units(core) > MAX_RATE * (audio_sec + RATE_SLACK): return "字數遠超過這段時間說得出的量"
+    # 連續相同的符號只算一個(「えー……」「すごい！！！」是正常字幕)
+    marks = sum(1 for a, b in zip(t, " " + t) if a != b and not a.isspace() and not a.isalnum() and a != "ー")
+    if marks > len(core) * 2: return "大部分是符號"
+    return None
 
 
 def is_garbage(text, audio_sec=None, speech_sec=None):
-    """丟棄辨識幻覺。audio_sec = 音訊長度,speech_sec = VAD 判定的實際語音秒數"""
-    t = text.strip()
-    core = re.sub(r"[\W_]+", "", t, flags=re.UNICODE)
-    if not core:
-        return True                                    # 只有標點
-    if any(b in t for b in ALWAYS_GARBAGE):
-        return True
-    # 單獨一個助詞(が、の、は…)不是完整的話
-    if re.fullmatch(r"[どがのはをにへでもやぞぜ]", PUNCT_TAIL.sub("", t)):
-        return True
-    # 片尾幻覺:整句就是「ご視聴ありがとう…」且語音不足 1 秒
-    if PUNCT_TAIL.sub("", t).lower() in OUTRO_ARTIFACTS and (speech_sec is None or speech_sec < 1.0):
-        return True
-    # 字數遠超過音訊長度可能說出的量,或同一片段重複 6 次以上(解碼迴圈)
-    if audio_sec:
-        if len(core) > max(48, audio_sec * 32 + 24):
-            return True
-        loop = re.search(r"(.{2,24}?)\1{5,}", core)
-        if loop and len(loop.group(0)) > max(24, audio_sec * 14):
-            return True
-    if len(core) >= 12 and len(set(core)) <= 3:
-        return True
-    # 大部分是符號
-    if len(t) >= 3 and len(re.findall(r"\w", t)) / len(t) < 0.4:
-        return True
-    return False
+    return garbage_reason(text, audio_sec, speech_sec) is not None
 
 
 class Leveler:

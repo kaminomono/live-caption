@@ -92,7 +92,7 @@ async function offscreenHas(tabId) {
 
 // ---------- 字幕服務(Native Messaging 啟動器) ----------
 const NATIVE_HOST = 'com.livecaption.server';
-const SERVER_VERSION = '1.11.0';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
+const SERVER_VERSION = '1.11.1';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
 
 function nativeCmd(msg) {
   return new Promise(res => {
@@ -515,12 +515,18 @@ chrome.storage.session.get('lcGlossary').then(r => { if (r.lcGlossary) glossary 
 const PLAMO_LANG = { 'zh-TW': 'zh-hant', 'zh-CN': 'zh-hans', zh: 'zh-hant', yue: 'zh-hant', ja: 'ja', en: 'en', ko: 'ko' };
 const HY_LANG = { 'zh-TW': '繁体中文', 'zh-CN': '中文', ja: '日语', en: '英语', ko: '韩语' };
 const HYMT3 = /hy-?mt-?3/i;
-// Hy-MT3 偶爾把指令也輸出:拿掉看起來像指令的行與模板記號;全部都是指令就當失敗
-const HYMT_ECHO = /^(?:参考下面的翻译|參考下面的翻譯|[将將]以下.{0,16}文本翻[译譯]|只[输輸]出[译譯]文|保留原意|reference the following translations|translate the following text|output only the translation)/i;
-function hymtClean(tr) {
-  const lines = String(tr || '').replace(/<\|hy_[^|]*\|>/g, '').split('\n')
-    .map(l => l.replace(/^\s*(?:translation|[译譯]文|翻[译譯])\s*[:：]\s*/i, '').trim())
-    .filter(l => l && !HYMT_ECHO.test(l) && !/\S+ 翻[译譯]成 \S+$/.test(l));
+// Hy-MT3 偶爾把指令也輸出:拿「這次實際送出的指令」逐行比對,相同的行就拿掉(繁簡視為相同);全部都是指令就當失敗
+const HY3_FOLD = { 將: '将', 譯: '译', 為: '为', 參: '参', 輸: '输', 結: '结', 額: '额', 釋: '释', 後: '后', 灣: '湾', 體: '体', 語: '语', 韓: '韩' };
+const hy3Key = s => gNorm(s).replace(/[\s\p{P}\p{S}]/gu, '').replace(/./gu, c => HY3_FOLD[c] || c);
+function hymtClean(tr, asks) {
+  const heads = asks.map(hy3Key).filter(k => k.length >= 4);
+  const lines = String(tr || '').replace(/<\|[^|<>]*\|>/g, '').split('\n')
+    .map(l => l.trim().replace(/^(?:译文|譯文|翻译|翻譯|translation) ?[:：]/i, '').trim())
+    .filter(l => {
+      const k = hy3Key(l);
+      // 最後一行是翻譯指令:開頭相同就算;標題與術語行要整行相同(譯文可能剛好以術語開頭)
+      return l && !heads.some((h, i) => k === h || (i === heads.length - 1 && k.length >= 10 && h.startsWith(k.slice(0, 10))));
+    });
   if (!lines.length) throw new Error('Hy-MT3 只回了指令,沒有譯文');
   return lines.join('\n');
 }
@@ -806,19 +812,19 @@ function buildPrompt(text, lang, set) {
   }
 
   if (set.llamaPreset === 'hymt' && HYMT3.test(set.llamaModel || '')) {
-    // Hy-MT3(v1.25.0,依騰訊官方格式,參考 VocaLume 4.7.2):不帶前文(小模型會把上一句也翻進來)、
-    // 術語最多 8 個、要求保留否定 / 數字 / 語氣、不補完沒講完的句子;輸出再過濾回吐的指令
+    // Hy-MT3(v1.25.0,依騰訊官方格式;不帶前文等做法參考 VocaLume 4.7.2):不帶前文(小模型會把上一句也翻進來)、
+    // 術語最多 8 個、官方翻譯指令後面加上直播字幕的說明;輸出再過濾回吐的指令
     const zh = tl.startsWith('zh') || lang === 'zh' || lang === 'yue';
     const u = [];
     const ts = terms.slice(0, 8);
     if (ts.length) u.push(zh ? '参考下面的翻译：' : 'Reference the following translations:',
       ...ts.map(t => zh ? `${t.src} 翻译成 ${t.dst}` : `${t.src} translates to ${t.dst}`), '');
     const tgt = tl === 'zh-TW' ? '台湾繁体中文' : (HY_LANG[tl] || tl);
-    const src = HY_LANG[lang] || (lang === 'zh' ? '中文' : '');
-    u.push(zh ? `将以下${src}文本翻译为${tgt}。保留原意、否定、数字和语气，不补全未完句。只输出译文，不要额外解释：`
-              : `Translate the following text${EN_LANG[lang] ? ' from ' + EN_LANG[lang] : ''} into ${EN_LANG[tl] || tl}. Preserve negation, numbers and unfinished phrases. Output only the translation without any explanation:`,
-      '', text);
-    return { messages: [{ role: 'user', content: u.join('\n') }], hymt3: true,
+    u.push(zh ? `将以下文本翻译为${tgt}，注意只需要输出翻译后的结果，不要额外解释。这是直播字幕，句子可能只说到一半，照原样翻译即可，别漏掉否定词和数字：`
+              : `Translate the following segment into ${EN_LANG[tl] || tl}, without additional explanation. It is a live caption and may stop mid-sentence; translate it as it is, and do not drop negations or numbers:`);
+    const asks = u.slice();   // 指令與術語行(不含原文),過濾回吐用
+    u.push('', text);
+    return { messages: [{ role: 'user', content: u.join('\n') }], hymt3: asks,
              params: { temperature: 0.7, top_p: 0.6, top_k: 20, repeat_penalty: 1.05, presence_penalty: 0 } };
   }
 
@@ -941,7 +947,7 @@ async function llamaTranslate(text, lang, set) {
   if (set.llamaPreset === 'sakura' && lang && lang !== 'ja') throw new Error('Sakura 只支援日文原文');
   const p = buildPrompt(text, lang, set);
   const r = parseLLM(await llamaCall(p, set), p, text);
-  if (p.hymt3 && r.tr) r.tr = hymtClean(r.tr);
+  if (p.hymt3 && r.tr) r.tr = hymtClean(r.tr, p.hymt3);
   // Sakura 一律輸出簡體,不論後處理開關都要轉
   if (set.llamaPreset === 'sakura' && set.targetLang === 'zh-TW' && !set.s2tPost) r.tr = await toTrad(r.tr, set);
   return r;
