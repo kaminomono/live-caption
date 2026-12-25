@@ -111,13 +111,13 @@ const GameSearch = (() => {
   // MediaWiki:標題 → 純文字
   async function wpSearch(host, q) {
     const u = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=5&format=json&formatversion=2&origin=*`;
-    const r = await fetch(u).then(x => x.json()).catch(() => null);
+    const r = await fetch(u, { signal: AbortSignal.timeout(20000) }).then(x => x.json()).catch(() => null);
     return ((r && r.query && r.query.search) || []).map(x => x.title);
   }
   async function wpExtract(host, title, extra = '') {
     const u = `https://${host}/w/api.php?action=query&prop=extracts|langlinks&explaintext=1&lllang=zh&titles=${encodeURIComponent(title)}`
       + `&format=json&formatversion=2&redirects=1&origin=*${extra}`;
-    const r = await fetch(u).then(x => x.json()).catch(() => null);
+    const r = await fetch(u, { signal: AbortSignal.timeout(20000) }).then(x => x.json()).catch(() => null);
     const p = r && r.query && r.query.pages && r.query.pages[0];
     return p && !p.missing ? { title: p.title, text: (p.extract || '').slice(0, 60000), zh: p.langlinks && p.langlinks[0] && p.langlinks[0].title } : null;
   }
@@ -156,10 +156,10 @@ const GameSearch = (() => {
     const m = u.pathname.match(/^(.*?)\/wiki\/(.+)$/);
     if (m) {
       const api = `${u.origin}${m[1]}/api.php?action=parse&page=${m[2]}&prop=text&format=json&formatversion=2&redirects=1&origin=*`;
-      const r = await fetch(api).then(x => x.ok ? x.json() : null).catch(() => null);
+      const r = await fetch(api, { signal: AbortSignal.timeout(20000) }).then(x => x.ok ? x.json() : null).catch(() => null);
       if (r && r.parse && r.parse.text) return { title: r.parse.title, text: htmlText(r.parse.text) };
     }
-    const html = await fetch(url).then(x => { if (!x.ok) throw new Error('HTTP ' + x.status); return x.text(); });
+    const html = await fetch(url, { signal: AbortSignal.timeout(20000) }).then(x => { if (!x.ok) throw new Error('HTTP ' + x.status); return x.text(); });
     const d = new DOMParser().parseFromString(html, 'text/html');
     return { title: (d.title || u.hostname).trim(), text: htmlText(html) };
   }

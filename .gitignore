@@ -35,3 +35,10 @@ server/history/
 server/llama3.pid
 server/llama3.log
 server/llama3.log.prev
+server/llama[4-8].pid
+server/llama[4-8].log
+server/llama[4-8].log.prev
+server/archive_index.json
+
+# 自動測試的環境
+tests/.venv/

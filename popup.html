@@ -60,6 +60,13 @@
     <select id="chat"><option value="off">不翻譯</option><option value="auto">全部自動翻譯</option><option value="button">點「譯」才翻</option></select></div>
   <div class="row"><label title="只影響目前這個分頁">此分頁</label>
     <button id="chatTab" style="flex:1;width:auto;margin:0;padding:4px">-</button></div>
+  <!-- 輸入翻譯(v1.28.0):開關與語言只影響目前這個分頁;第二個按鈕是這個網站要不要出現懸浮球(v1.30.0) -->
+  <div class="row"><label title="只影響目前這個分頁:點輸入框旁的懸浮球「譯」才翻譯,按 Tab 套用">輸入翻譯</label>
+    <button id="qtTab" style="flex:1;width:auto;margin:0;padding:4px">-</button></div>
+  <div class="row"><label></label>
+    <button id="qtSite" class="gray" style="flex:1;width:auto;margin:0;padding:3px;font-size:12px"></button></div>
+  <div class="row"><label></label>
+    <select id="qtSrc" title="輸入語言(只影響這個分頁)" style="min-width:0"></select>→<select id="qtDst" title="目標語言(只影響這個分頁)" style="min-width:0"></select></div>
   <!-- 音量:第一行數值與重設,第二行音量條與刻度(整行寬度,刻度才不會擠在一起) -->
   <div class="row" style="margin-bottom:2px"><label title="只影響目前這個分頁;辨識用原始音量,不受影響">音量</label>
     <input type="number" id="volTxt" min="0" max="600" step="5" value="100" title="直接輸入 0~600 後按 Enter">
@@ -77,8 +84,10 @@
     <button id="panel" style="flex:2;margin:0">開啟歷史面板</button>
     <button id="panelTab" style="flex:1;margin:0" title="在新分頁開啟歷史面板">分頁</button>
     <button id="panelWin" style="flex:1;margin:0" title="在獨立小視窗開啟歷史面板(可拖到其他螢幕)">小視窗</button></div>
-  <button id="options">設定</button>
-  <div class="hint">快捷鍵:Alt+Shift+C 開始/停止、Alt+Shift+V 顯示/隱藏字幕、Alt+Shift+P(網頁上)開關獨立懸浮視窗<br>語言變更需重新開始才會生效</div>
+  <div class="row" style="margin:3px 0">
+    <button id="qtPage" style="flex:1;margin:0">翻譯頁面</button>
+    <button id="options" style="flex:1;margin:0">設定</button></div>
+  <div class="hint">快捷鍵:Alt+Shift+C 開始/停止、Alt+Shift+V 顯示/隱藏字幕、Alt+Shift+T 開關輸入翻譯、Alt+Shift+P(網頁上)開關獨立懸浮視窗<br>語言變更需重新開始才會生效</div>
   <script src="defaults.js"></script>
   <script src="popup.js"></script>
 </body></html>

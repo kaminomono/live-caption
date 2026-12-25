@@ -29,9 +29,12 @@
     lines() { return Math.max(1, +set.lines || 2); }
   };
 
-  chrome.storage.local.get(DEF, s => { set = { ...DEF, ...s }; render(); });
-  chrome.storage.onChanged.addListener((c, area) => {
-    if (area !== 'local') return;
+  // 設定由背景提供(v1.31.1:網頁裡的程式不直接讀寫設定,設定裡有金鑰與啟動指令)
+  const saveCfg = c => { try { chrome.runtime.sendMessage({ type: 'cfgSet', c }).catch(() => {}); } catch {} };
+  chrome.runtime.sendMessage({ type: 'cfgGet' }).then(s => { if (s) for (const k in DEF) if (s[k] !== undefined) set[k] = s[k]; render(); }).catch(() => {});
+  chrome.runtime.onMessage.addListener(m => {
+    if (m.type !== 'cfgChange') return;
+    const c = m.c;
     for (const k in c) if (k in DEF) set[k] = c[k].newValue;
     // 設定頁按了重設位置
     if ('floatRect' in c && !c.floatRect.newValue && floats.main) floats.main.rect = null;
@@ -119,17 +122,21 @@
     const f = { root, key, rect: null, title };
     head.append(title,
       btn('⧉', '開啟獨立懸浮視窗(可拖到瀏覽器外,Alt+Shift+P)', () => openPip()),
-      btn('↺', '重設位置與大小', () => { f.rect = null; chrome.storage.local.set({ [key]: null }); place(f); }),
-      btn('✕', '隱藏字幕(Alt+Shift+V 再次顯示)', () => chrome.storage.local.set({ overlay: false })));
+      btn('↺', '重設位置與大小', () => { f.rect = null; saveCfg({ [key]: null }); place(f); }),
+      btn('✕', '隱藏字幕(Alt+Shift+V 再次顯示)', () => saveCfg({ overlay: false })));
     f.status = document.createElement('div');
     f.status.className = 'lc-status';
     f.body = document.createElement('div');
     f.body.className = 'lc-body';
-    const grip = document.createElement('div');
-    grip.className = 'lc-grip'; grip.title = '拖曳調整大小';
-    root.append(head, f.status, f.body, grip);
+    root.append(head, f.status, f.body);
     root.addEventListener('mousedown', e => drag(f, e, 'move'));
-    grip.addEventListener('mousedown', e => { e.stopPropagation(); drag(f, e, 'size'); });
+    // 四個角都能縮放(v1.31.3;以前只有右下角)
+    for (const corner of ['nw', 'ne', 'sw', 'se']) {
+      const grip = document.createElement('div');
+      grip.className = 'lc-grip lc-grip-' + corner; grip.title = '拖曳調整大小';
+      grip.addEventListener('mousedown', e => { e.stopPropagation(); drag(f, e, corner); });
+      root.appendChild(grip);
+    }
     floats[name] = f;
     return f;
   }
@@ -157,9 +164,19 @@
     return { x: r.left + (r.width - w) / 2, y, w, h };
   }
 
+  const MIN_W = 200, MIN_H = 40, TOP = 24;   // 最小寬高;上方保留工具列空間
   function clampRect(r) {
-    const w = Math.min(Math.max(200, r.w), innerWidth), h = Math.min(Math.max(40, r.h), innerHeight);
-    return { w, h, x: Math.min(Math.max(0, r.x), innerWidth - w), y: Math.min(Math.max(24, r.y), innerHeight - h) };   // 上方保留工具列空間
+    const w = Math.min(Math.max(MIN_W, r.w), innerWidth), h = Math.min(Math.max(MIN_H, r.h), innerHeight);
+    return { w, h, x: Math.min(Math.max(0, r.x), innerWidth - w), y: Math.min(Math.max(TOP, r.y), innerHeight - h) };
+  }
+
+  // 拖曳 corner(nw / ne / sw / se)那個角:對角固定不動,碰到最小寬高或視窗邊緣就停住
+  function sizeRect(r, corner, dx, dy) {
+    const fit = (v, min, max) => Math.max(min, Math.min(v, max));
+    const right = r.x + r.w, bottom = r.y + r.h;
+    const w = corner[1] === 'w' ? fit(r.w - dx, MIN_W, right) : fit(r.w + dx, MIN_W, innerWidth - r.x);
+    const h = corner[0] === 'n' ? fit(r.h - dy, MIN_H, bottom - TOP) : fit(r.h + dy, MIN_H, innerHeight - r.y);
+    return { w, h, x: corner[1] === 'w' ? right - w : r.x, y: corner[0] === 'n' ? bottom - h : r.y };
   }
 
   function place(f) {
@@ -174,6 +191,7 @@
     Object.assign(f.root.style, { left: f.rect.x + 'px', top: f.rect.y + 'px', width: f.rect.w + 'px', height: f.rect.h + 'px' });
   }
 
+  // mode:move 移動 / nw、ne、sw、se 從那個角縮放
   function drag(f, e, mode) {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -181,14 +199,14 @@
     f.root.classList.add('lc-dragging');
     const move = ev => {
       const dx = ev.clientX - sx, dy = ev.clientY - sy;
-      f.rect = mode === 'move' ? { ...r0, x: r0.x + dx, y: r0.y + dy } : { ...r0, w: r0.w + dx, h: r0.h + dy };
+      f.rect = mode === 'move' ? { ...r0, x: r0.x + dx, y: r0.y + dy } : sizeRect(r0, mode, dx, dy);
       place(f);
     };
     const up = () => {
       removeEventListener('mousemove', move, true); removeEventListener('mouseup', up, true);
       f.root.classList.remove('lc-dragging');
       const r = f.rect;
-      chrome.storage.local.set({ [f.key]: { x: r.x / innerWidth, y: r.y / innerHeight, w: r.w / innerWidth, h: r.h / innerHeight } });
+      saveCfg({ [f.key]: { x: r.x / innerWidth, y: r.y / innerHeight, w: r.w / innerWidth, h: r.h / innerHeight } });
     };
     addEventListener('mousemove', move, true); addEventListener('mouseup', up, true);
   }
@@ -214,7 +232,7 @@
       const body = win.document.createElement('div'); body.className = 'lc-body';
       win.document.body.append(status, body);
       win.addEventListener('pagehide', () => {
-        chrome.storage.local.set({ pipW: win.innerWidth, pipH: win.innerHeight });
+        saveCfg({ pipW: win.innerWidth, pipH: win.innerHeight });
         pip = null; render();
       });
       pip = { win, body, status };

@@ -158,7 +158,14 @@ const DictEditor = (() => {
   }
   const alts = w => w.split('|').map(a => a.trim());
 
-  function check(r, rows, idx) {
+  const key = x => x.kind === '替換' ? alts(x.wrong) : [x.kind === '正規式' ? x.wrong : x.right];
+  // 每種寫法出現在哪幾條(檢查整份字典時用,不用每一條都跟其他條比一次;v1.31.2)
+  function dupMap(rows) {
+    const m = new Map();
+    rows.forEach((x, i) => { for (const w of new Set(key(x))) { const k = x.kind + '|' + w; m.has(k) ? m.get(k).push(i) : m.set(k, [i]); } });
+    return m;
+  }
+  function check(r, rows, idx, dup) {
     const err = [], warn = [];
     const { kind: k, wrong: w, right: rt } = r;
     if (k === '無效') return { err: ['格式錯誤,這行不會生效,請修正或刪除'], warn };
@@ -180,8 +187,13 @@ const DictEditor = (() => {
       try { const p = jsRegex(w); if (p.test('')) err.push('正規式會匹配空字串'); }
       catch { warn.push('正規式語法可能有誤(儲存後由服務確認)'); }
     }
-    const key = x => x.kind === '替換' ? alts(x.wrong) : [x.kind === '正規式' ? x.wrong : x.right];
     const mine = new Set(key(r).filter(Boolean));
+    if (dup) {
+      let first = Infinity;
+      for (const w of mine) for (const i of dup.get(k + '|' + w) || []) if (i !== idx) { first = Math.min(first, i); break; }
+      if (first < Infinity) warn.push(`與第 ${first + 1} 條重複`);
+      return { err, warn };
+    }
     for (let i = 0; i < rows.length; i++) {
       if (i === idx || rows[i].kind !== k) continue;
       if (key(rows[i]).some(x => mine.has(x))) { warn.push(`與第 ${i + 1} 條重複`); break; }
@@ -346,12 +358,16 @@ const DictEditor = (() => {
       + '<th style="width:40px">熱詞</th><th style="width:22%">備註</th><th style="width:40px"></th></tr></thead>';
     const tb = document.createElement('tbody');
     const edited = () => { cur.tableEdited = true; setDirty(true); };
+    const dup = dupMap(rows);
+    let nErr = 0;
     rows.forEach((r, i) => {
+      const c0 = check(r, rows, i, dup);
+      if (c0.err.length) nErr++;
       if (f && ![r.wrong, r.right, r.note].some(x => x.includes(f))) return;
       const tr = document.createElement('tr');
       const msg = document.createElement('div');
-      const recheck = () => {
-        const c = check(r, rows, i);
+      const recheck = c => {
+        c = c || check(r, rows, i);
         tr.classList.toggle('bad', c.err.length > 0);
         msg.textContent = '';
         for (const x of c.err) { const d = document.createElement('div'); d.className = 'err'; d.textContent = '✖ ' + x; msg.appendChild(d); }
@@ -384,7 +400,7 @@ const DictEditor = (() => {
       dc.appendChild(db);
       tr.append(n, kc, wc, rc, hc, nc, dc);
       tb.appendChild(tr);
-      recheck();
+      recheck(c0);
     });
     t.appendChild(tb);
     body.appendChild(t);
@@ -392,7 +408,6 @@ const DictEditor = (() => {
       const e = document.createElement('div'); e.id = 'dempty'; e.textContent = '還沒有規則,按「＋ 新增規則」開始';
       body.appendChild(e);
     }
-    const nErr = rows.filter((r, i) => check(r, rows, i).err.length).length;
     status(`共 ${rows.length} 條規則` + (nErr ? `,${nErr} 條有錯誤(不會生效)` : ''), nErr > 0);
   }
 
@@ -665,7 +680,8 @@ const DictEditor = (() => {
     if (!cur) return;
     const text = currentText();
     if (view === 'table') {
-      const bad = cur.rows.filter((r, i) => check(r, cur.rows, i).err.length).length;
+      const dup = dupMap(cur.rows);
+      const bad = cur.rows.filter((r, i) => check(r, cur.rows, i, dup).err.length).length;
       if (bad && !confirm(`有 ${bad} 條規則有錯誤,這些規則不會生效。仍要儲存嗎?`)) return;
     }
     const terms = currentTerms(), games = currentGames();
@@ -841,6 +857,6 @@ const DictEditor = (() => {
       const set = await lcLoad();
       await refreshList(!cur && set.dict ? set.dict : null);
     },
-    _test: { parseRows, rowsToText, check, parseTerms, termsToText, parseSecs, parseGames, gamesToText }
+    _test: { parseRows, rowsToText, check, dupMap, parseTerms, termsToText, parseSecs, parseGames, gamesToText }
   };
 })();

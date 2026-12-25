@@ -19,6 +19,10 @@ function showPage(id) {
 document.querySelectorAll('nav button[data-page]').forEach(b => b.onclick = () => showPage(b.dataset.page));
 document.body.classList.add('general');
 $('navArchive').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('archive.html') });
+$('navTranslate').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('translate.html') });
+// 輸入 / 選取翻譯的語言選單(v1.28.0)
+$('qtInSrc').add(new Option('自動偵測', 'auto'));
+for (const id of ['qtInSrc', 'qtInDst', 'qtSelDst']) for (const [c, n] of LC_LANGS) $(id).add(new Option(n, c));
 
 // ---------- 左側章節導覽(v1.25.0):依一般設定裡的標題產生,捲動時標示目前所在的章節 ----------
 const TOC_NAME = t => t.replace(/[((].*$/, '').trim();
@@ -60,12 +64,21 @@ function setOptions(sel, values, cur, keepFirst) {
 
 function flash() { $('saved').style.opacity = 1; clearTimeout(saveTimer); saveTimer = setTimeout(() => $('saved').style.opacity = 0, 900); }
 
+// 數字欄:空白或不是數字 → 預設值;超出範圍 → 收到範圍內(v1.31.1;以前清空會存成 0)
+function numVal(e, def) {
+  let v = e.value.trim() === '' ? NaN : Number(e.value);
+  if (!isFinite(v)) v = def;
+  if (e.min !== '') v = Math.max(Number(e.min), v);
+  if (e.max !== '') v = Math.min(Number(e.max), v);
+  e.value = v;
+  return v;
+}
 function bind(set) {
   for (const k of Object.keys(LC_DEFAULTS)) {
     const e = $(k); if (!e) continue;
     if (e.type === 'checkbox') e.checked = !!set[k]; else e.value = set[k];
     e.addEventListener('change', () => {
-      let v = e.type === 'checkbox' ? e.checked : e.type === 'number' ? Number(e.value) : e.value;
+      let v = e.type === 'checkbox' ? e.checked : e.type === 'number' ? numVal(e, LC_DEFAULTS[k]) : e.value;
       chrome.storage.local.set({ [k]: v }, flash);
     });
   }
@@ -86,14 +99,52 @@ function chatModelShow() {
   $('chatLlamaRow').style.display = eng === 'llama' ? '' : 'none';
   $('chatLlamaCustom').style.display = eng === 'llama' && $('chatLlamaSrc').value === 'custom' ? '' : 'none';
   $('chatApiRow').style.display = eng === 'api' ? '' : 'none';
-  const own = $('llamaLaunch').value === 'builtin';
-  const sep = own && $('llamaStepFile').value && $('llamaStepFile').value !== $('llamaModelFile').value;
-  $('chatLlamaHint').textContent = $('chatLlamaSrc').value !== 'step' ? ''
-    : own ? (sep ? '用「斷句 / 校正用的模型」那個 llama-server(連接埠 +1),不多占顯示卡' : '沒有另外選「斷句 / 校正用的模型」,跟翻譯相同')
-      : '用「AI 斷句」填的位址與模型(空白 = 跟翻譯相同)';
+  const qe = $('qtEngine').value;
+  $('qtLlamaRow').style.display = (qe === 'same' ? ($('translate').checked ? $('engine').value : 'google') : qe) === 'llama' ? '' : 'none';
+  useShow();
 }
-for (const id of ['chatEngine', 'chatLlamaSrc', 'engine', 'translate', 'llamaLaunch', 'llamaStepFile', 'llamaModelFile'])
+for (const id of ['chatEngine', 'chatLlamaSrc', 'qtEngine', 'qtLlamaSrc', 'llamaAutoStart', 'engine', 'translate', 'llamaLaunch', 'llamaStepFile', 'llamaModelFile',
+  'chatTr', 'commentTr', 'postTr', 'chatLlamaUrl', 'chatLlamaModel', 'llamaCmd'])
   $(id).addEventListener('change', chatModelShow);
+
+// ---------- 引擎 / 模型選單下面的「實際使用」(v1.30.2) ----------
+// 翻譯引擎決定用哪一種服務,「本機 AI 模型」決定用哪個模型;分配方式跟背景相同(lcLlamaPlan / pickLlama)
+function formSet() {
+  // 目前畫面上的設定(不等存檔)
+  const set = { ...LC_DEFAULTS };
+  for (const k of Object.keys(LC_DEFAULTS)) { const e = $(k); if (e) set[k] = e.type === 'checkbox' ? e.checked : e.value; }
+  return set;
+}
+function useShow() {
+  const set = formSet(), own = llamaOwn(), plan = own ? lcLlamaPlan(set) : null;
+  let port = 8080;
+  try { port = Number(new URL(set.llamaUrl).port) || 80; } catch {}
+  const put = (id, t, bad) => { $(id).textContent = t; $(id).classList.toggle('bad', !!bad); };
+  // 內建啟動:模型檔、連接埠、跟哪些功能共用
+  const slotText = k => {
+    const s = plan.slots.find(x => x.slot === plan.use[k]);
+    if (!s.file) return ['⚠ 尚未選擇模型(上方「啟動時載入的模型」是空的)', true];
+    const others = s.fns.filter(f => f !== k).map(f => LC_LLAMA_FN[f]);
+    return [`實際使用:${s.file}(連接埠 ${port + s.slot - 1}` + (others.length ? ',跟' + (others.length > 2 ? `${others[0]}等 ${others.length} 項` : others.join('、')) + '共用' : '') + (s.auto ? '' : ',用到時才啟動') + ')'];
+  };
+  const NAME = { google: 'Google 翻譯', llama: '本機 AI', api: '雲端 AI API', deepl: 'DeepL' };
+  for (const [k, engId, engUse, srcId, use] of [['chat', 'chatEngine', 'chatEngUse', 'chatLlamaSrc', 'chatLlamaHint'], ['qt', 'qtEngine', 'qtEngUse', 'qtLlamaSrc', 'qtLlamaHint']]) {
+    const same = set[engId] === 'same', eng = same ? (set.translate ? set.engine : 'google') : set[engId];
+    put(engUse, `實際使用:${NAME[eng] || eng}` + (same && !set.translate ? '(上方的翻譯沒有開啟)' : '')
+      + (eng === 'llama' ? ';用哪個模型依下一列「本機 AI 模型」' : eng === 'api' ? (k === 'chat' ? ';金鑰沿用上方「翻譯」' : ';金鑰、模型沿用上方「翻譯」') : eng === 'deepl' ? ';金鑰沿用上方「翻譯」' : ''));
+    const v = set[srcId];
+    if (own && v !== 'custom') { put(use, ...slotText(k)); continue; }
+    if (v.startsWith('file:')) { put(use, '⚠ 要勾「自動啟動本地 AI」並用「內建啟動」才能用資料夾裡的模型,目前跟翻譯相同', true); continue; }
+    // 不是內建啟動,或自訂位址:顯示位址與模型名稱
+    const url = ((v === 'custom' ? set.chatLlamaUrl : v === 'step' ? set.segUrl : '') || '').trim() || set.llamaUrl;
+    const model = ((v === 'custom' ? set.chatLlamaModel : v === 'step' ? set.segModel : '') || '').trim() || llamaModelNow();
+    put(use, `實際使用:${model || '(伺服器目前載入的模型)'}(${url})`);
+  }
+  if (own) for (const k of ['seg', 'fix', 'recheck']) {
+    const [t, bad] = slotText(k);
+    put(k + 'Use', t + (k === 'recheck' ? (set.llamaStepMmproj ? '+ 聲音模組' : ' ⚠ 尚未選聲音模組') : ''), bad);
+  }
+}
 
 // ---------- 服務狀態 ----------
 function applyHello(h) {
@@ -164,19 +215,24 @@ async function lightsPoll() {
                                            chrome.runtime.sendMessage({ type: 'extraLights' }).catch(() => null)]);
     // 聊天室翻譯(v1.25.1):由背景依設定判斷(v1.27.0 拿掉整理)
     for (const k of ['chat']) light(k, ex && ex.ok && ex[k] ? ex[k].c : '', ex && ex.ok && ex[k] ? ex[k].t : '背景沒有回應');
+    // 閒置斷線後,「執行中 / 未執行」跟著燈號的查詢結果更新(v1.31.2)
+    if (!(Srv.ws && Srv.ws.readyState === 1) && !Srv.connecting && !/^啟動中/.test($('srvState').textContent)) { srvState(!!h, h); sepState(!!h, h); }
     // 辨識:字幕服務 + 辨識模型
     if (!h) light('asr', 'r', '字幕服務沒有執行');
     else if (h.loaded) light('asr', 'g', `辨識模型已載入:${h.loaded}` + (h.speech_id ? `(${h.speech_id})` : ''));
     else light('asr', 'y', '字幕服務執行中;辨識模型會在開始字幕時載入');
     // 翻譯 AI / 斷句・校正 AI:本機 AI(llama-server)
     const slots = (ls && ls.ok && ls.slots) || [];
-    const s1 = slots.find(x => x.slot === 1), s2 = slots.find(x => x.slot === 2);
+    const s1 = slots.find(x => x.slot === 1);
+    // 斷句 / 校正 / 聽音用到的(可能不只一個):有一個沒執行就顯示那個的狀態
+    const ss = slots.filter(x => x.slot > 1 && (x.fns || []).some(k => k === 'seg' || k === 'fix' || k === 'recheck'));
+    const rank = { r: 3, y: 2, g: 1 }, s2 = ss.sort((a, b) => (rank[slotLight(b)[0]] || 0) - (rank[slotLight(a)[0]] || 0))[0];
     if (!$('translate').checked || $('engine').value !== 'llama') light('tr', '', '不是用本機 AI 翻譯' + ($('translate').checked ? `(目前:${$('engine').selectedOptions[0]?.textContent || $('engine').value})` : '(翻譯關閉)'));
     else { const [c, t] = slotLight(s1); light('tr', c, `翻譯用的本機 AI:${t}` + (s1 ? `(連接埠 ${s1.port})` : '')); }
-    if (s2) { const [c, t] = slotLight(s2); light('step', c, `斷句 / 校正用的本機 AI:${t}(連接埠 ${s2.port})`); }
+    if (s2) { const [c, t] = slotLight(s2); light('step', c, ss.map(x => `${fnNames(x.fns)}:${slotLight(x)[1]}(連接埠 ${x.port})`).join('\n')); }
     else {
       const used = ($('segMode').value === 'ai' && $('segAi').value === 'llama') || ($('fixMode').value === 'ai' && $('fixAi').value === 'llama');
-      light('step', used ? slotLight(s1)[0] : '', used ? `沒有另外選「斷句 / 校正用的模型」,跟翻譯共用同一個本機 AI(${slotLight(s1)[1]})` : '沒有用本機 AI 斷句 / 校正');
+      light('step', used ? slotLight(s1)[0] : '', used ? `跟翻譯共用同一個本機 AI(${slotLight(s1)[1]})` : '沒有用本機 AI 斷句 / 校正');
     }
     // 人聲分離
     const sm = $('sepMode').value;
@@ -261,6 +317,13 @@ $('updRunOpt').onclick = async () => {
   if (r.ok) e.textContent = '已開啟更新視窗;完成後到 chrome://extensions 按 ↻ 重新載入';
   else { e.className = 'msg bad'; e.textContent = `無法自動執行(${r.error}),請手動執行資料夾裡的「更新.bat」`; }
 };
+// 輸入翻譯:排除的網站(一行一個網域;貼網址也可以)
+lcLoad().then(s => { $('qtBlockTxt').value = (Array.isArray(s.qtBlock) ? s.qtBlock : []).join('\n'); });
+$('qtBlockTxt').addEventListener('change', () => {
+  const list = [...new Set($('qtBlockTxt').value.split(/[\s,]+/).map(x => x.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/:?#].*$/, '').replace(/^www\./, '')).filter(Boolean))];
+  $('qtBlockTxt').value = list.join('\n');
+  chrome.storage.local.set({ qtBlock: list }, flash);
+});
 $('resetFloat').onclick = () => chrome.storage.local.set({ floatRect: null, floatRect2: null }, flash);
 
 // ---------- 辨識模型清單(v1.22.0:models.json 線上清單 + 自訂模型,由背景讀取合併) ----------
@@ -354,7 +417,7 @@ chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.
 $('llamaModels').onclick = async () => {
   const msg = $('testMsg'); msg.className = 'msg'; msg.textContent = '讀取模型清單中…';
   try {
-    const r = await fetch($('llamaUrl').value.replace(/\/+$/, '') + '/v1/models');
+    const r = await fetch($('llamaUrl').value.replace(/\/+$/, '') + '/v1/models', { signal: AbortSignal.timeout(8000) });
     const j = await r.json();
     const ids = (j.data || j.models || []).map(m => m.id || m.name || m.model).filter(Boolean);
     setOptions($('llamaModel'), ids, $('llamaModel').value, true);
@@ -389,11 +452,19 @@ $('llamaPreset').addEventListener('change', presetHint);
 function showEngine() {
   const e = $('engine').value, p = $('apiProvider').value;
   document.querySelectorAll('.eng').forEach(d => d.classList.toggle('on', d.dataset.eng.split(' ').includes(e)));
+  // 翻譯不是本機 AI、但其他功能有用到:本機 AI 的設定(模型資料夾、啟動方式)也要看得到
+  const others = [['chatEngine', '聊天室翻譯'], ['qtEngine', '輸入 / 選取翻譯'], ['segAi', '斷句', 'segMode', 'ai'], ['fixAi', '校正', 'fixMode', 'ai'], ['recheckMode', '聽音重新辨識'], ['sumAi', '名詞搜尋']]
+    .filter(([id, , on, v]) => $(id).value === 'llama' && (!on || $(on).value === v)).map(x => x[1]);
+  // 只有名詞搜尋(預設就是本機 AI)時,有設定模型資料夾才顯示,免得沒用本機 AI 的人看到一堆欄位
+  const extra = e !== 'llama' && (others.some(x => x !== '名詞搜尋') || (others.length > 0 && !!$('llamaModelDir').value.trim()));
+  if (extra) document.querySelectorAll('.eng[data-eng="llama"]').forEach(d => d.classList.add('on'));
+  $('llamaOtherUse').style.display = extra ? '' : 'none';
+  $('llamaOtherUse').textContent = extra ? `翻譯目前不是用本機 AI,以下設定給 ${others.join('、')} 使用。` : '';
   document.querySelectorAll('.prov').forEach(d => d.classList.toggle('on', d.dataset.prov === p));
   const preset = e === 'api' ? $('apiPreset').value : $('llamaPreset').value;
   $('promptRow').style.opacity = (preset === 'generic' || preset === 'correct') ? 1 : 0.4;
 }
-['engine', 'apiProvider', 'apiPreset', 'llamaPreset'].forEach(id => $(id).addEventListener('change', showEngine));
+['engine', 'apiProvider', 'apiPreset', 'llamaPreset', 'chatEngine', 'qtEngine', 'segMode', 'segAi', 'fixMode', 'fixAi', 'recheckMode', 'sumAi'].forEach(id => $(id).addEventListener('change', showEngine));
 $('apiService').addEventListener('change', () => {
   const v = $('apiService').value;
   if (!v) return;
@@ -432,8 +503,9 @@ function llamaKindShow() {
 $('llamaUrl').addEventListener('input', llamaKindShow);
 $('llamaUrl').addEventListener('change', llamaKindShow);
 // ---------- 本地 AI 狀態:每個 llama-server 一列(翻譯用 / 斷句 / 校正用),可個別啟動、關閉、開記錄 ----------
-const SLOT_NAME = { 1: '翻譯用 AI', 2: '斷句 / 校正用 AI' };
-const SLOT_LOG = { 1: 'llama.log', 2: 'llama2.log' };
+const SLOT_LOG = n => n === 1 ? 'llama.log' : `llama${n}.log`;
+const fnNames = fns => fns.map(k => LC_LLAMA_FN[k]).join('、');
+const slotName = s => s.fns && s.fns.length ? fnNames(s.fns) : s.slot === 1 ? '翻譯用 AI' : '斷句 / 校正用 AI';
 const modelLabel = m => { const [f, ctx] = String(m || '').split('#ctx=');
   return f.split('|').map((x, i) => i ? '聲音模組 ' + x : x).join(' + ') + (ctx ? `,context ${ctx}` : ''); };
 function slotText(s) {
@@ -445,13 +517,13 @@ function slotText(s) {
     if (s.ours && s.want && s.model && s.model !== s.want) t += `  ⚠ 跟設定的 ${modelLabel(s.want)} 不同,按「啟動」會換過去`;
     return [s.health === 'ok' ? 'ok' : 'run', t];
   }
-  return ['off', `未執行(連接埠 ${s.port})` + (s.used ? ';開始字幕時會自動啟動' : '')];
+  return [s.used || !(s.fns && s.fns.length) ? 'off' : 'lazy', `未執行(連接埠 ${s.port})` + (s.used ? ';開始字幕時會自動啟動' : s.fns && s.fns.length ? ';用到時才啟動' : '')];
 }
 const slotRows = {};
 function slotRow(n) {
   if (slotRows[n]) return slotRows[n];
   const d = document.createElement('div'); d.className = 'row';
-  const l = document.createElement('label'); l.textContent = SLOT_NAME[n];
+  const l = document.createElement('label');
   const st = document.createElement('span'); st.className = 'msg'; st.style.flex = '1';
   const mk = (txt, cls, fn) => { const b = document.createElement('button'); b.textContent = txt; if (cls) b.className = cls; b.onclick = fn; return b; };
   const say = (r, ok) => { st.className = r.ok ? 'msg' : 'msg bad'; st.textContent = r.ok ? (r.text || ok) : r.error; };
@@ -465,12 +537,12 @@ function slotRow(n) {
   });
   const log = mk('記錄', 'gray', async () => {
     const r = await chrome.runtime.sendMessage({ type: 'nativeCmd', msg: { cmd: 'open_llama_log', slot: n } });
-    if (!r.ok) { st.className = 'msg bad'; st.textContent = r.error || `還沒有記錄(內建啟動過才會有 server\\${SLOT_LOG[n]})`; }
+    if (!r.ok) { st.className = 'msg bad'; st.textContent = r.error || `還沒有記錄(內建啟動過才會有 server\\${SLOT_LOG(n)})`; }
   });
-  log.title = 'server\\' + SLOT_LOG[n];
+  log.title = 'server\\' + SLOT_LOG(n);
   d.append(l, st, start, stop, log);
   $('llamaSlots').appendChild(d);
-  return (slotRows[n] = { d, st, busy: () => /中…$/.test(st.textContent) });
+  return (slotRows[n] = { d, l, st, busy: () => /中…$/.test(st.textContent) });
 }
 let llamaPollT = null;
 async function llamaPoll(force) {
@@ -481,7 +553,7 @@ async function llamaPoll(force) {
     for (const s of (r && r.ok && r.slots) || []) {
       seen.add(s.slot);
       const row = slotRow(s.slot);
-      row.d.style.display = '';
+      row.d.style.display = ''; row.l.textContent = slotName(s);
       if (row.busy() && !s.starting && !force) continue;   // 按鈕回報結果前不要蓋掉「啟動中…」
       const [k, t] = slotText(s);
       row.st.className = k === 'off' ? 'msg bad' : 'msg';
@@ -494,8 +566,34 @@ async function llamaPoll(force) {
   llamaPollT = setTimeout(llamaPoll, 4000);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) llamaPoll(true); });
-['llamaAutoStart', 'llamaLaunch', 'llamaModelFile', 'llamaStepFile', 'llamaStepMmproj', 'llamaUrl']
-  .forEach(id => $(id).addEventListener('change', () => setTimeout(() => llamaPoll(true), 300)));
+['llamaAutoStart', 'llamaLaunch', 'llamaModelFile', 'llamaStepFile', 'llamaStepMmproj', 'llamaUrl', 'translate', 'engine',
+ 'segMode', 'segAi', 'segFile', 'fixMode', 'fixAi', 'fixFile', 'recheckMode', 'recheckFile', 'chatTr', 'chatEngine', 'chatLlamaSrc', 'qtEngine', 'qtLlamaSrc']
+  .forEach(id => $(id) && $(id).addEventListener('change', () => setTimeout(() => { llamaPoll(true); planShow(); }, 300)));
+
+// ---------- 會用到哪些模型、共多大(v1.29.0) ----------
+let MODELS_SIZE = {}, GPU = null;
+async function planShow() {
+  const set = await lcLoad(), box = $('llamaPlan');
+  if (!lcLlamaOwn(set)) { box.textContent = '尚未選擇模型'; box.style.color = ''; return; }
+  const plan = lcLlamaPlan(set), port = (() => { try { return Number(new URL(set.llamaUrl).port) || 80; } catch { return 8080; } })();
+  let sum = 0;
+  const L = plan.slots.filter(s => s.fns.length && s.file).map(s => {
+    const mm = set.llamaStepMmproj && plan.use.recheck === s.slot ? MODELS_SIZE[set.llamaStepMmproj] || 0 : 0;
+    const size = (MODELS_SIZE[s.file] || 0) + mm;
+    sum += size ? size + 0.8 * (1 << 30) : 0;   // context 等另外約 0.8 GB
+    return `‧ ${s.file}${size ? `(${fmtGB(size)}${mm ? ',含聲音模組' : ''})` : ''}:${fnNames(s.fns)}(連接埠 ${port + s.slot - 1}${s.auto ? '' : ',用到時才啟動'})`;
+  });
+  if (!L.length) { box.textContent = '目前沒有功能用到本機 AI'; box.style.color = ''; return; }
+  const g = GPU && GPU.length ? GPU.reduce((a, b) => b.total > a.total ? b : a) : null, cap = g ? g.total * (1 << 20) : 0;
+  const n = L.length;
+  if (sum) L.push(`全部同時執行約需 ${fmtGB(sum)} 顯示卡記憶體(估計)` + (g ? `;${g.name} 共 ${fmtGB(cap)},還要留給語音辨識模型` : ''));
+  const over = cap && sum > cap, tight = cap && sum > cap - 3 * (1 << 30);
+  if (over || tight) L.push(over ? '⚠ 超過顯示卡記憶體:放不下的會改用 CPU 跑,會很慢;請讓幾個功能共用同一個模型,或選較小的模型'
+    : '⚠ 剩下的記憶體不多,跟語音辨識模型一起跑可能放不下');
+  box.style.color = over ? '#ef9a9a' : tight ? '#e0a000' : '';
+  box.textContent = `${n} 個 llama-server:\n` + L.join('\n');
+}
+chrome.runtime.sendMessage({ type: 'nativeCmd', msg: { cmd: 'gpu_info' } }).then(r => { if (r && r.ok) { GPU = r.gpus; planShow(); } }).catch(() => {});
 
 // ---------- 內建啟動:啟動方式、模型資料夾、下載 llama-server ----------
 function llamaLaunchShow() {
@@ -519,55 +617,34 @@ const llamaModelNow = () => llamaOwn() && $('llamaModelFile').value ? lcLlamaMod
 $('llamaLaunch').addEventListener('change', () => { llamaLaunchShow(); stepShow(); if ($('llamaLaunch').value === 'builtin') { llamaScan(); llamaDlInfo(); } });
 
 const fmtGB = n => n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + ' GB' : Math.round(n / (1 << 20)) + ' MB';
+const STEP_FIRST = '(跟「斷句 / 校正用的模型」相同)';
 async function llamaScan() {
   const dir = $('llamaModelDir').value.trim(), sel = $('llamaModelFile'), msg = $('llamaScanMsg');
-  const cur = sel.value;
   if (!dir) { msg.textContent = ''; return; }
   msg.textContent = '讀取模型資料夾中…';
   const r = await chrome.runtime.sendMessage({ type: 'nativeCmd', msg: { cmd: 'llama_models', dir } });
   if (!r.ok) { msg.textContent = r.error; return; }
-  sel.textContent = '';
-  const o0 = document.createElement('option'); o0.value = ''; o0.textContent = r.models.length ? '(請選擇)' : '(資料夾裡沒有 .gguf)'; sel.appendChild(o0);
-  for (const m of r.models) {
-    const o = document.createElement('option'); o.value = m.file; o.textContent = `${m.file}(${fmtGB(m.size)})`; sel.appendChild(o);
-  }
-  if (cur && ![...sel.options].some(o => o.value === cur)) {
-    const o = document.createElement('option'); o.value = cur; o.textContent = cur + '(找不到檔案)'; sel.appendChild(o);
-  }
-  sel.value = cur;
-  // 斷句 / 校正用的模型:同一份清單,第一項是「跟翻譯相同」
-  const ss = $('llamaStepFile'), scur = ss.value;
-  ss.textContent = '';
-  const s0 = document.createElement('option'); s0.value = ''; s0.textContent = '(跟翻譯相同)'; ss.appendChild(s0);
-  for (const m of r.models) {
-    const o = document.createElement('option'); o.value = m.file; o.textContent = `${m.file}(${fmtGB(m.size)})`; ss.appendChild(o);
-  }
-  if (scur && ![...ss.options].some(o => o.value === scur)) {
-    const o = document.createElement('option'); o.value = scur; o.textContent = scur + '(找不到檔案)'; ss.appendChild(o);
-  }
-  ss.value = scur;
-  // 名詞搜尋用的模型(v1.20.1 整理用的模型,v1.27.0 改給名詞搜尋)
-  const su = $('sumFile'), sucur = su.value;
-  su.textContent = '';
-  const u0 = document.createElement('option'); u0.value = ''; u0.textContent = '(跟斷句 / 校正相同)'; su.appendChild(u0);
-  for (const m of r.models) {
-    const o = document.createElement('option'); o.value = m.file; o.textContent = `${m.file}(${fmtGB(m.size)})`; su.appendChild(o);
-  }
-  if (sucur && ![...su.options].some(o => o.value === sucur)) {
-    const o = document.createElement('option'); o.value = sucur; o.textContent = sucur + '(找不到檔案)'; su.appendChild(o);
-  }
-  su.value = sucur;
-  // 聲音模組(mmproj)
-  const ms = $('llamaStepMmproj'), mcur = ms.value;
-  ms.textContent = '';
-  const m0 = document.createElement('option'); m0.value = ''; m0.textContent = '(不使用)'; ms.appendChild(m0);
-  for (const m of r.mmproj || []) {
-    const o = document.createElement('option'); o.value = m.file; o.textContent = `${m.file}(${fmtGB(m.size)})`; ms.appendChild(o);
-  }
-  if (mcur && ![...ms.options].some(o => o.value === mcur)) {
-    const o = document.createElement('option'); o.value = mcur; o.textContent = mcur + '(找不到檔案)'; ms.appendChild(o);
-  }
-  ms.value = mcur;
+  // 同一份清單放進所有選模型的選單;目前選的檔案不在資料夾裡時也留著
+  MODELS_SIZE = Object.fromEntries([...r.models, ...(r.mmproj || [])].map(m => [m.file, m.size]));
+  const fill = (e, first, list, pre = '') => {
+    const v = e.value;
+    if (first !== null) { e.textContent = ''; e.add(new Option(first, '')); }
+    let g = e;
+    if (pre) {   // 聊天室、輸入 / 選取翻譯:原本的選項保留,模型另外一組
+      e.querySelector('optgroup')?.remove();
+      [...e.options].filter(o => o.value.startsWith(pre)).forEach(o => o.remove());
+      g = document.createElement('optgroup'); g.label = '模型資料夾裡的模型'; e.appendChild(g);
+    }
+    for (const m of list) g.appendChild(new Option(`${m.file}(${fmtGB(m.size)})`, pre + m.file));
+    if (v && ![...e.options].some(o => o.value === v)) g.appendChild(new Option(v.slice(pre.length) + '(找不到檔案)', v));
+    e.value = v;
+  };
+  fill(sel, r.models.length ? '(請選擇)' : '(資料夾裡沒有 .gguf)', r.models);
+  fill($('llamaStepFile'), '(跟翻譯相同)', r.models);
+  for (const id of ['segFile', 'fixFile', 'recheckFile', 'sumFile']) fill($(id), STEP_FIRST, r.models);
+  fill($('llamaStepMmproj'), '(不使用)', r.mmproj || []);
+  for (const id of ['chatLlamaSrc', 'qtLlamaSrc']) fill($(id), null, r.models, 'file:');
+  chatModelShow(); planShow();
   llamaOwnShow();
   stepShow();
   msg.textContent = r.models.length ? `找到 ${r.models.length} 個模型。顯示卡記憶體要放得下模型大小再加約 1 GB,另外還要留給 Whisper。` : '';
@@ -610,13 +687,17 @@ $('llamaDl').onclick = async () => {
   if (set.llamaModelFile) setOptions($('llamaModelFile'), [], set.llamaModelFile, true);
   if (set.llamaStepFile) setOptions($('llamaStepFile'), [], set.llamaStepFile, true);
   if (set.llamaStepMmproj) setOptions($('llamaStepMmproj'), [], set.llamaStepMmproj, true);
-  if (set.sumFile) setOptions($('sumFile'), [], set.sumFile, true);
+  for (const id of ['segFile', 'fixFile', 'recheckFile']) $(id).add(new Option(STEP_FIRST, ''));
+  for (const id of ['segFile', 'fixFile', 'recheckFile', 'sumFile']) if (set[id]) setOptions($(id), [], set[id], true);
+  for (const id of ['chatLlamaSrc', 'qtLlamaSrc']) if (lcSrcFile(set[id])) $(id).add(new Option(lcSrcFile(set[id]), set[id]));
   bind(set);
   llamaKindShow();
   stepShow();
   $('llamaLaunch').value = set.llamaLaunch || (set.llamaCmd.trim() ? 'cmd' : 'builtin');   // 舊設定有填啟動指令的沿用
   llamaLaunchShow();
-  if ($('llamaLaunch').value === 'builtin' && set.engine === 'llama') { llamaScan(); llamaDlInfo(); }
+  // 不管翻譯用什麼引擎都要讀:其他功能也能選資料夾裡的模型(v1.29.0)
+  if ($('llamaLaunch').value === 'builtin' && ($('llamaModelDir').value.trim() || set.engine === 'llama')) { llamaScan(); llamaDlInfo(); }
+  planShow();
   presetHint();
   chatGoogleHint();
   chatModelShow();
@@ -638,9 +719,11 @@ const SEG_HINT = {
 };
 // 內建啟動時斷句 / 校正實際用的模型檔(空白 = 跟翻譯同一個)
 const ownStepFile = () => { const f = $('llamaStepFile').value; return f && f !== $('llamaModelFile').value ? f : ''; };
-function stepKey(ai, model, url) {
+// k = seg / fix / recheck:內建啟動時那個功能實際用的模型檔
+const ownFile = k => $(k + 'File').value || $('llamaStepFile').value || $('llamaModelFile').value;
+function stepKey(ai, model, url, k) {
   // 實際會用到的 AI 與模型(空白 = 跟翻譯相同)
-  if (ai === 'llama' && llamaOwn()) return ownStepFile() ? 'llama|step|' + ownStepFile() : 'llama|' + $('llamaUrl').value.replace(/\/+$/, '') + '|' + llamaModelNow();
+  if (ai === 'llama' && llamaOwn()) return k && ownFile(k) !== $('llamaModelFile').value ? 'llama|file|' + ownFile(k) : 'llama|' + $('llamaUrl').value.replace(/\/+$/, '') + '|' + llamaModelNow();
   if (ai === 'llama') return 'llama|' + ((url || '').trim() || $('llamaUrl').value).replace(/\/+$/, '') + '|' + ((model || '').trim() || llamaModelNow());
   const p = $('apiProvider').value, cur = { openai: $('apiModelOpenai').value, claude: $('apiModelClaude').value, gemini: $('apiModelGemini').value }[p] || '';
   return 'api|' + p + '|' + ((model || '').trim() || cur);
@@ -652,16 +735,12 @@ function stepShow() {
   document.querySelector('.segAiBox').style.display = seg === 'ai' ? '' : 'none';
   document.querySelector('.fixAiBox').style.display = fix === 'ai' ? '' : 'none';
   // 內建啟動:本機 AI 的模型改用「斷句 / 校正用的模型」,藏起模型、位址欄位
-  const own = llamaOwn(), sf = ownStepFile();
-  const ownText = '內建啟動的「斷句 / 校正用的模型」:' + (sf ? `${sf}(另外啟動,連接埠 ${(() => { try { return (Number(new URL($('llamaUrl').value).port) || 80) + 1; } catch { return 8081; } })()})`
-    : `跟翻譯相同(${$('llamaModelFile').value || '尚未選擇'})`);
+  const own = llamaOwn();
   // 聽音重新辨識
   const rc = $('recheckMode').value;
   document.querySelector('.recheckBox').style.display = rc === 'off' ? 'none' : '';
   document.querySelectorAll('.recheckLlama').forEach(d => d.style.display = rc === 'llama' && !own ? '' : 'none');
   document.querySelector('.recheckOwn').style.display = rc === 'llama' && own ? '' : 'none';
-  document.querySelector('.recheckOwn .ownStep').textContent = ownText
-    + ($('llamaStepMmproj').value ? '+ 聲音模組 ' + $('llamaStepMmproj').value : '(尚未選聲音模組)');
   document.querySelector('.recheckGemini').style.display = rc === 'gemini' ? '' : 'none';
   for (const k of ['seg', 'fix']) {
     const isLlama = $(k + 'Ai').value === 'llama';
@@ -669,7 +748,6 @@ function stepShow() {
     document.querySelectorAll('.' + k + 'Pick').forEach(d => d.style.display = isLlama && own ? 'none' : '');
     const o = document.querySelector('.' + k + 'Own');
     o.style.display = isLlama && own ? '' : 'none';
-    o.querySelector('.ownStep').textContent = ownText;
   }
   // 說明會怎麼呼叫:同一個通用模型自動合併;純翻譯模型不能做斷句、校正
   const msgs = [];
@@ -677,16 +755,16 @@ function stepShow() {
   const general = preset === 'generic' || preset === 'correct';
   const trKey = eng === 'llama' ? 'llama|' + $('llamaUrl').value.replace(/\/+$/, '') + '|' + llamaModelNow()
     : eng === 'api' ? stepKey(eng, '', '') : eng;
-  const segKey = seg === 'ai' ? stepKey($('segAi').value, $('segModel').value, $('segUrl').value) : '';
-  const fixKey = fix === 'ai' ? stepKey($('fixAi').value, $('fixModel').value, $('fixUrl').value) : '';
+  const segKey = seg === 'ai' ? stepKey($('segAi').value, $('segModel').value, $('segUrl').value, 'seg') : '';
+  const fixKey = fix === 'ai' ? stepKey($('fixAi').value, $('fixModel').value, $('fixUrl').value, 'fix') : '';
   const PURE = { hymt: 'HY-MT', sakura: 'Sakura', plamo: 'PLaMo 3 Translate' };
   for (const [k, name] of [[segKey, '斷句'], [fixKey, '校正']]) {
     if (k && k === trKey && !general) msgs.push(`⚠ ${name}跟翻譯用同一個模型,但翻譯設定是純翻譯模型(${PURE[preset] || preset}),做不到${name};`
-      + (own && k.startsWith('llama|') ? '請在上方「斷句 / 校正用的模型」選一個通用模型(Qwen、Gemma 等)。' : `請替${name}選一個通用模型(Qwen3、Gemma 等)。`));
+      + (own && k.startsWith('llama|') ? `請替${name}選一個通用模型(Qwen、Gemma 等)。` : `請替${name}選一個通用模型(Qwen3、Gemma 等)。`));
   }
   // 斷句 / 校正用的模型本身是純翻譯模型
-  if (own && sf && /plamo|hy-?mt|sakura/i.test(sf) && [segKey, fixKey].some(k => k.startsWith('llama|step|')))
-    msgs.push('⚠ 「斷句 / 校正用的模型」看起來是純翻譯模型,做不到斷句、校正;請改選通用模型(Qwen、Gemma 等)。');
+  for (const [k, name] of [[segKey, '斷句'], [fixKey, '校正']])
+    if (k.startsWith('llama|file|') && /plamo|hy-?mt|sakura/i.test(k.split('|')[2])) msgs.push(`⚠ ${name}選的看起來是純翻譯模型,做不到${name};請改選通用模型(Qwen、Gemma 等)。`);
   if (segKey && fixKey && segKey === fixKey) msgs.push('斷句與校正用同一個模型:合併成一次呼叫。');
   if (segKey && segKey === trKey && general && (!fixKey || fixKey === segKey)) msgs.push('斷句' + (fixKey ? '、校正' : '') + '與翻譯用同一個通用模型:全部合併成一次呼叫。');
   else if (fixKey && fixKey === trKey && general) msgs.push('校正與翻譯用同一個通用模型:合併成一次呼叫(校正+翻譯)。');
@@ -700,17 +778,18 @@ function stepShow() {
     }
   }
   if (rc === 'llama' && own && !$('llamaStepMmproj').value)
-    msgs.push('⚠ 聽音重新辨識(本機):請在上方內建啟動選「聲音模組(mmproj)」,並把「斷句 / 校正用的模型」換成能聽聲音的模型(例如 Gemma 4 E4B)。');
-  if (rc === 'llama' && own && $('llamaStepMmproj').value && !ownStepFile() && PURE[preset] && eng === 'llama')
-    msgs.push('⚠ 聽音重新辨識會用翻譯的模型(純翻譯模型),請在「斷句 / 校正用的模型」選能聽聲音的通用模型。');
+    msgs.push('⚠ 聽音重新辨識(本機):請在上方內建啟動選「聲音模組(mmproj)」,並替聽音重新辨識選能聽聲音的模型(例如 Gemma 4 E4B)。');
+  if (rc === 'llama' && own && $('llamaStepMmproj').value && /plamo|hy-?mt|sakura/i.test(ownFile('recheck')))
+    msgs.push('⚠ 聽音重新辨識選到純翻譯模型,請選能聽聲音的通用模型(例如 Gemma 4 E4B)。');
   if (rc === 'gemini' && !$('apiKeyGemini').value.trim())
     msgs.push('⚠ 聽音重新辨識(Gemini):請先在上方雲端 API 填 Gemini API Key。');
   if (rc === 'gemini' && !$('recheckGeminiModel').value.trim() && !$('apiModelGemini').value.trim())
     msgs.push('⚠ 聽音重新辨識(Gemini):請填 Gemini 模型。');
   $('stepHint').textContent = [...new Set(msgs)].join('\n');
+  useShow();
 }
 ['segMode', 'fixMode', 'segAi', 'fixAi', 'segModel', 'fixModel', 'segUrl', 'fixUrl', 'engine', 'llamaPreset', 'apiPreset',
- 'recheckMode', 'recheckGeminiModel', 'apiKeyGemini', 'llamaStepMmproj',
+ 'segFile', 'fixFile', 'recheckFile', 'recheckMode', 'recheckGeminiModel', 'apiKeyGemini', 'llamaStepMmproj',
  'apiProvider', 'llamaModel', 'llamaUrl', 'apiModelOpenai', 'apiModelClaude', 'apiModelGemini']
   .forEach(id => { $(id).addEventListener('change', stepShow); $(id).addEventListener('input', stepShow); });
 document.querySelectorAll('.stepList').forEach(b => b.onclick = async () => {
@@ -720,7 +799,7 @@ document.querySelectorAll('.stepList').forEach(b => b.onclick = async () => {
   try {
     if (ai === 'llama') {
       const base = ($(step + 'Url').value.trim() || $('llamaUrl').value).replace(/\/+$/, '');
-      const j = await (await fetch(base + '/v1/models')).json();
+      const j = await (await fetch(base + '/v1/models', { signal: AbortSignal.timeout(8000) })).json();
       ids = (j.data || j.models || []).map(m => m.id || m.name || m.model).filter(Boolean);
     } else {
       const r = await chrome.runtime.sendMessage({ type: 'apiModels' });

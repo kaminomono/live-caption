@@ -41,7 +41,8 @@ const LC_DEFAULTS = {
   llamaExe: '',             // 內建啟動用的 llama-server.exe;空白 = 用「下載 / 更新」安裝的版本
   llamaModelDir: '',        // 模型資料夾(往下 3 層找 .gguf)
   llamaModelFile: '',       // 選用的模型(相對於模型資料夾的路徑)
-  llamaStepMmproj: '',      // 聲音模組(mmproj):載入在跑「斷句 / 校正用的模型」的 llama-server,聽音重新辨識用
+  llamaStepMmproj: '',      // 聲音模組(mmproj):載入在跑「聽音重新辨識」模型的 llama-server
+  segFile: '', fixFile: '', recheckFile: '',   // 內建啟動:斷句、校正、聽音重新辨識各自的模型檔(空白 = 用 llamaStepFile;v1.29.0)
   llamaStepFile: '',        // 斷句 / 校正用的模型(空白 = 跟翻譯相同;不同時另外啟動一個 llama-server,連接埠 +1)
   llamaNgl: '',             // GPU 層數;空白 = 自動(依顯示卡記憶體)
   llamaCtx: 4096,           // context 長度
@@ -84,12 +85,22 @@ const LC_DEFAULTS = {
   chatTr: false,             // 直播聊天室翻譯
   chatMode: 'auto',          // auto 全部自動翻譯 / button 每則旁邊加「譯」按鈕,點了才翻
   chatEngine: 'same',        // same 跟字幕相同 / google / llama / api / deepl
-  chatLlamaSrc: 'same',      // 聊天室用本機 AI 時的模型:same 跟翻譯相同 / step 跟斷句・校正相同 / custom 自訂(v1.22.0)
+  chatLlamaSrc: 'same',      // 聊天室用本機 AI 時的模型:same 跟翻譯相同 / step 跟斷句・校正相同 / custom 自訂(v1.22.0)/ file:檔名 模型資料夾裡的模型(v1.29.0)
   chatLlamaUrl: '',          // custom:本機 AI 位址;空白 = 跟翻譯相同
   chatLlamaModel: '',        // custom:模型名稱
   chatApiModel: '',          // 聊天室用雲端 API 時的模型;空白 = 跟翻譯相同
   chatRate: 2,               // 自動模式每秒最多翻幾則;積超過 30 則丟掉舊的
+  // 輸入翻譯 / 選取翻譯 / 翻譯頁面(v1.28.0;與字幕獨立,不用開字幕也能用)
+  qtEngine: 'same',          // same 跟字幕相同 / google / llama / api / deepl
+  qtLlamaSrc: 'same',        // 用本機 AI 時的模型:same 跟翻譯相同 / step 跟斷句・校正相同 / file:檔名(v1.29.0)
+  qtBall: true,              // 所有網站點選輸入框就出現懸浮球「譯」(v1.30.0;關閉時要每個分頁自己開)
+  qtBlock: [],               // 不要出現懸浮球的網站(網域,含子網域)
+  qtInSrc: 'auto',           // 輸入翻譯:預設輸入語言(每個分頁可以改,改了只記在那個分頁)
+  qtInDst: 'ja',             // 輸入翻譯:預設目標語言
+  qtSelDst: '',              // 選取文字右鍵翻譯的目標語言;空白 = 跟字幕的目標語言相同
+  qtTerms: true,             // 套用翻譯術語表(中翻日時反過來用)與內建直播用語
   commentTr: true,           // 影片留言區每則留言旁加「譯」按鈕        // 原文已是目標語言時不翻譯
+  postTr: true,              // X、Threads、Bluesky 的貼文下方加「譯」按鈕(v1.30.0)
 
   // 顯示
   overlay: true,
@@ -125,14 +136,74 @@ const LC_DEFAULTS = {
   outlineColor: '#000000', outlineWidth: 2, bgColor: '#000000', trBold: true
 };
 
+// 輸入翻譯 / 選取翻譯 / 翻譯頁面可選的語言(v1.28.0):[代碼, 名稱, 給 AI 的中文名稱, 英文名稱]
+const LC_LANGS = [
+  ['zh-TW', '繁體中文', '繁体中文', 'Traditional Chinese'], ['zh-CN', '簡體中文', '简体中文', 'Simplified Chinese'],
+  ['ja', '日文', '日语', 'Japanese'], ['en', '英文', '英语', 'English'], ['ko', '韓文', '韩语', 'Korean'],
+  ['es', '西班牙文', '西班牙语', 'Spanish'], ['fr', '法文', '法语', 'French'], ['de', '德文', '德语', 'German'],
+  ['pt', '葡萄牙文', '葡萄牙语', 'Portuguese'], ['it', '義大利文', '意大利语', 'Italian'], ['ru', '俄文', '俄语', 'Russian'],
+  ['uk', '烏克蘭文', '乌克兰语', 'Ukrainian'], ['pl', '波蘭文', '波兰语', 'Polish'], ['nl', '荷蘭文', '荷兰语', 'Dutch'],
+  ['tr', '土耳其文', '土耳其语', 'Turkish'], ['ar', '阿拉伯文', '阿拉伯语', 'Arabic'], ['hi', '印地文', '印地语', 'Hindi'],
+  ['th', '泰文', '泰语', 'Thai'], ['vi', '越南文', '越南语', 'Vietnamese'], ['id', '印尼文', '印尼语', 'Indonesian'],
+  ['ms', '馬來文', '马来语', 'Malay'], ['tl', '菲律賓文', '菲律宾语', 'Filipino']
+];
+const lcLangName = c => (LC_LANGS.find(l => l[0] === c) || [, c])[1];
+
 function lcLoad() {
   return new Promise(r => chrome.storage.local.get(LC_DEFAULTS, r));
 }
 
 // 本機 AI 由擴充功能內建啟動(自動啟動 + 內建啟動 + 已選模型檔):實際用的是「啟動時載入的模型」
+// 依文字看起來是目標語言時,再檢查是不是其他語言夾雜了幾個目標語言的詞(v1.30.1;例:「ロゼッタ賣完了,我沒有買到」是中文,不是日文)
+//   base = 目標語言(ja / ko / zh);回傳 '' = 整段都是目標語言、'zh' / 'ja' / 'ko' = 主要是這個語言、'?' = 混合但分不出來源
+const LC_CN_ONLY = /[你妳她們们這这嗎吗呢吧啊麼么很讓让還还說说喔哦啦囉欸賣卖會個个對对點當聽听邊]|[沒没]有|[今明昨]天|生日|快[樂乐]|真的|直播|可以|好可[愛爱]|[謝谢]{2}|辛苦了|已[經经]|但是|因[為为]|喜[歡欢]|知道/u;   // 現代日文不會用到的中文字、詞
+function lcMixed(text, base) {
+  const t = String(text || '').replace(/https?:\/\/\S+/g, ' ');
+  const n = re => (t.match(re) || []).length;
+  const hira = n(/[\u3041-\u309f]/g), kana = hira + n(/[\u30a1-\u30fa\u31f0-\u31ff]/g), han = n(/[\u3400-\u9fff\uf900-\ufaff]/g), hang = n(/[\uac00-\ud7af\u1100-\u11ff]/g);
+  const words = n(/[A-Za-z\u00c0-\u024f]{2,}/g), latin = n(/[A-Za-z\u00c0-\u024f]/g);
+  const own = base === 'ja' ? kana + han : base === 'ko' ? hang : han;
+  if (words >= 3 && latin > own) return '?';
+  if (base === 'ja') {
+    if (hang > kana + han) return 'ko';
+    // 有中文專用字、漢字很多卻幾乎沒有平假名,或其中一句(5 個漢字以上)完全沒有假名 → 中文
+    if (LC_CN_ONLY.test(t) || (han >= 4 && hira / (hira + han) < 0.15)
+      || t.split(/[\n。！？!?，,、…~～]+/).some(s => (s.match(/[\u3400-\u9fff]/g) || []).length >= 5 && !/[\u3041-\u30ff]/.test(s))) return 'zh';
+  } else if (base === 'ko' && kana + han > hang) return kana ? 'ja' : 'zh';
+  return '';
+}
+
+const lcSrcFile = v => String(v || '').startsWith('file:') ? String(v).slice(5) : '';
+// 內建啟動時,每個功能用哪個模型、在哪個 llama-server(v1.29.0)
+//   同一個模型檔共用一個;slot 1 翻譯、2 斷句 / 校正用的模型、3 名詞搜尋、4~8 其他功能另外選的模型;連接埠 = 翻譯的 + slot - 1
+//   回傳 { use: {功能: slot}, slots: [{slot, file, fns: [用到的功能], auto: 開始字幕時就啟動}] }
+const LC_LLAMA_FN = { tr: '翻譯', seg: '斷句', fix: '校正', recheck: '聽音重新辨識', chat: '聊天室 / 留言翻譯', qt: '輸入 / 選取翻譯' };
+function lcLlamaPlan(set) {
+  const tr = set.llamaModelFile || '', step = set.llamaStepFile || tr;
+  const eng = v => v === 'same' ? (set.translate ? set.engine : 'google') : v;
+  const on = {
+    tr: !!set.translate && set.engine === 'llama',
+    seg: set.segMode === 'ai' && set.segAi === 'llama', fix: set.fixMode === 'ai' && set.fixAi === 'llama', recheck: set.recheckMode === 'llama',
+    chat: !!(set.chatTr || set.commentTr || set.postTr) && eng(set.chatEngine) === 'llama' && set.chatLlamaSrc !== 'custom', qt: eng(set.qtEngine) === 'llama'
+  };
+  const src = v => lcSrcFile(v) || (v === 'step' ? step : tr);
+  const file = { tr, seg: set.segFile || step, fix: set.fixFile || step, recheck: set.recheckFile || step, chat: src(set.chatLlamaSrc), qt: src(set.qtLlamaSrc) };
+  const slots = [{ slot: 1, file: tr, fns: [] }];
+  if (step && step !== tr) slots.push({ slot: 2, file: step, fns: [] });
+  const use = {};
+  for (const [i, k] of Object.keys(file).entries()) {
+    let s = slots.find(x => x.file === file[k]);
+    if (!s) slots.push(s = { slot: i + 3, file: file[k], fns: [] });
+    use[k] = s.slot;
+    if (on[k]) { s.fns.push(k); if (!['chat', 'qt'].includes(k)) s.auto = true; }
+  }
+  return { use, slots };
+}
 function lcLlamaOwn(set) {
   const mode = set.llamaLaunch || (String(set.llamaCmd || '').trim() ? 'cmd' : 'builtin');
-  return !!set.llamaAutoStart && mode === 'builtin' && !!set.llamaModelFile;
+  // v1.29.0:翻譯沒有選模型(例如翻譯用 Google)、但其他功能有選也算
+  return !!set.llamaAutoStart && mode === 'builtin' && !!(set.llamaModelFile || set.llamaStepFile || set.segFile || set.fixFile || set.recheckFile
+    || lcSrcFile(set.chatLlamaSrc) || lcSrcFile(set.qtLlamaSrc));
 }
 // 模型檔 → 請求用的模型名稱(檔名去掉 .gguf 與分割檔編號)
 function lcLlamaModelName(file) {

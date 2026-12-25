@@ -89,7 +89,10 @@ function release(tabId, force = false) {
 }
 
 let chanDicts = [];
+// 重新連線後,字幕服務的句子編號與時間都從頭算:接著上一段往後加,才不會跟前面的句子混在一起(v1.31.0)
+let lastId = 0, firstAt = 0;
 async function start(tabId, streamId, set) {
+  lastId = 0; firstAt = 0;
   settings = set;
   chanDicts = set.chanDicts || [];
   const c = await capture(tabId, streamId);
@@ -114,7 +117,8 @@ function connect() {
   post('status', { ready: false, text: '連線字幕服務中…' });
   try { ws = new WebSocket(settings.serverUrl); } catch (e) { return retry('網址錯誤:' + e.message); }
   ws.binaryType = 'arraybuffer';
-  const me = ws;
+  const me = ws, idBase = lastId;
+  let tBase = null;
   clearTimeout(openTimer);
   openTimer = setTimeout(() => { if (ws === me) { try { me.close(); } catch {} me.onclose = null; ws = null; retry('字幕服務沒有回應,重新連線中…'); } }, 10000);
   ws.onopen = () => {
@@ -129,9 +133,14 @@ function connect() {
   ws.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     clearTimeout(openTimer);
-    if (m.type === 'status') { ready = !!m.ready; if (ready) failSince = 0; post('status', { ready: m.ready, text: m.text }); }
+    if (m.id) m.id += idBase;
+    if (m.type === 'status') { ready = !!m.ready; if (ready) { failSince = 0; if (!firstAt) firstAt = Date.now(); if (tBase === null) tBase = (Date.now() - firstAt) / 1000; } post('status', { ready: m.ready, text: m.text }); }
     else if (m.type === 'partial') post('partial', { id: m.id, text: m.text, stable: m.stable || '' });
-    else if (m.type === 'final') post('final', m);
+    else if (m.type === 'final') {
+      lastId = Math.max(lastId, m.id);
+      if (tBase) { m.start += tBase; m.end += tBase; }
+      post('final', m);
+    }
     else if (m.type === 'error') {
       post('error', { msg: m.msg });
       if (m.fatal) failSince = Date.now() - 30000;   // 服務自己回報卡住:不用等 30 秒

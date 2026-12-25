@@ -12,7 +12,7 @@ FW_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "
 MODEL_DIR = os.path.join(FW_DIR, "models")
 DICT_DIR = os.path.join(FW_DIR, "dicts")
 CONFIG_PATH = os.path.join(HERE, "server_config.json")
-SERVER_VERSION = "1.11.1"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
+SERVER_VERSION = "1.12.0"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
 SR = 16000
 
 DEFAULT_CONFIG = {
@@ -1093,7 +1093,7 @@ def rms(a):
 
 def maybe_separate(audio, sess, music):
     """人聲分離:off 關閉 / on 每句都分離 / auto 偵測到背景音樂時才分離
-    auto:唱歌 / 背景音樂段落一定分離;其他時候每 30 秒試分離一句,伴奏能量佔 35% 以上就進入「音樂模式」60 秒(期間每句都分離)"""
+    auto:唱歌 / 背景音樂段落那一句一定分離;其他時候每 30 秒試分離一句,伴奏能量佔 35% 以上就進入「音樂模式」60 秒(期間每句都分離)"""
     mode = getattr(sess, "sep", "off")   # 辨識比較測試的假連線沒有這個設定
     if mode == "off" or vocal_sep is None:
         return audio, False
@@ -1116,7 +1116,7 @@ def maybe_separate(audio, sess, music):
     m = rms(audio)
     acc = 1 - (rms(voc) / m) ** 2 if m > 1e-6 else 0.0   # 伴奏(背景音樂)佔的能量比例
     if mode == "auto":
-        if music or acc >= 0.35:
+        if acc >= 0.35:     # 唱歌 / 背景音樂段落也要真的有伴奏才進入(v1.12.0;以前伴奏 0~5% 也會接著 60 秒每句都分離)
             if not in_music: log(f"人聲分離:偵測到背景音樂(伴奏約 {acc * 100:.0f}%),接下來 60 秒每句都分離")
             sess.sep_until = now + 60
             sess.sep_low = 0
@@ -1517,15 +1517,17 @@ async def handler(ws, path=None):
         await ws.close(1008, "origin not allowed")
         return
     CONN["n"] += 1
+    used = []
     try:
-        await handle(ws)
+        await handle(ws, used)
     finally:
         CONN["n"] -= 1
-        if CONN["n"] == 0:
+        # 只來看狀態、沒有送任何指令的連線(設定頁每 6 秒查一次燈號)不算使用,不然設定頁開著就永遠不會閒置關閉(v1.12.0)
+        if CONN["n"] == 0 and used:
             CONN["idle_since"] = time.time()
 
 
-async def handle(ws):
+async def handle(ws, used):
     peer = getattr(ws, "remote_address", None)
     await send(ws, type="hello", version=SERVER_VERSION, dicts=list_dicts(), models=list_models(),
                loaded=MODEL["name"], default_model=CFG["model"], cuda=CUDA_N > 0,
@@ -1536,6 +1538,7 @@ async def handle(ws):
     loop = asyncio.get_running_loop()
     try:
         async for msg in ws:
+            if not used: used.append(True)
             if isinstance(msg, (bytes, bytearray)):
                 if sess is None:
                     continue

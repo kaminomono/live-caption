@@ -18,6 +18,9 @@
   button.gray { background: #424242; } button.red { background: #b71c1c; }
   button:disabled { opacity: .5; cursor: default; }
   .hint { color: #888; font-size: 12px; margin: 2px 0 6px 160px; }
+  /* 引擎 / 模型選單:說明固定放在選單下一行、選單寬度有上限(v1.30.2;以前擠在選單旁邊,模型檔名太長時會被壓成很窄的直條,整列變很高) */
+  .row.pick { flex-wrap: wrap; row-gap: 3px; } .row.pick > select { max-width: calc(100% - 160px); box-sizing: border-box; }
+  .row.pick > .use { flex: 0 0 100%; box-sizing: border-box; margin: 0; padding-left: 160px; color: #8bc34a; overflow-wrap: anywhere; } .row.pick > .use.bad { color: #ef9a9a; }
   .msg { font-size: 12px; color: #9ccc65; } .msg.bad { color: #ef5350; }
   .eng, .prov { display: none; } .eng.on, .prov.on { display: block; }
   /* 字典編輯器的區段列(頻道區段、遊戲;v1.26.0) */
@@ -94,6 +97,7 @@
   <button data-page="general" class="on">一般設定</button>
   <button data-page="dicts">修正字典</button>
   <button id="navArchive" class="navlink" title="在新分頁開啟存檔瀏覽">存檔瀏覽 ↗</button>
+  <button id="navTranslate" class="navlink" title="在新分頁開啟翻譯頁面">翻譯頁面 ↗</button>
   <div id="lights" title="點一下跳到對應的設定"></div>
   <div id="updWrap"><button id="updBadge" class="navlink">檢查更新…</button>
     <div id="updPanel">
@@ -195,7 +199,7 @@
   <option value="on">每句都分離</option></select></div>
 <div class="row"><label></label><span id="sepState" class="msg">檢查中…</span><button id="sepRecheck" class="gray" style="margin-left:8px">重新檢查</button></div>
 <div class="hint">辨識前先去掉伴奏 / 背景音樂,只留人聲(歌回、BGM 很大聲時較準)。需要先執行 server\安裝服務啟動器.bat,人聲分離選 Y。
-自動:唱歌段落一定分離,其他時候每 30 秒試一句,伴奏明顯就接下來 60 秒每句都分離;沒有背景音樂時用原本的聲音(分離反而可能變差)。
+自動:唱歌段落那一句一定分離,其他時候每 30 秒試一句,伴奏明顯就接下來 60 秒每句都分離;沒有背景音樂時用原本的聲音(分離反而可能變差)。
 NVIDIA 顯示卡約多佔 1 GB 顯示卡記憶體、每句多約 0.1~0.5 秒;沒有 NVIDIA 顯示卡會用 CPU,每句可能多 1~3 秒。</div>
 
 <h2>YouTube 影片字幕模式</h2>
@@ -219,6 +223,7 @@ NVIDIA 顯示卡約多佔 1 GB 顯示卡記憶體、每句多約 0.1~0.5 秒;沒
 <div class="row"><label>簡轉繁後處理</label><input type="checkbox" id="s2tPost"><span class="hint" style="margin:0">目標為繁中時,把本機模型 / API / DeepL 的結果再經 OpenCC 轉成繁體與台灣用語(需字幕服務在執行)</span></div>
 
 <div class="eng" data-eng="llama">
+<div class="hint" id="llamaOtherUse" style="display:none;color:#e0a000"></div>
 <div class="row"><label>本機 AI 程式</label><select id="llamaKind">
   <option value="">(自訂位址)</option>
   <option value="http://127.0.0.1:8080">llama-server(llama.cpp)</option>
@@ -246,9 +251,10 @@ Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;�
 <div class="hint" id="llamaScanMsg"></div>
 <div class="row"><label>斷句 / 校正用的模型</label><select id="llamaStepFile"><option value="">(跟翻譯相同)</option></select></div>
 <div class="row"><label>聲音模組(mmproj)</label><select id="llamaStepMmproj"><option value="">(不使用)</option></select></div>
-<div class="hint">「聽音重新辨識」選本機 AI 時才需要:「斷句 / 校正用的模型」要選能聽聲音的模型(例如 Gemma 4 E4B),這裡選它的聲音模組(檔名含 mmproj)。</div>
-<div class="hint">下方「斷句與校正」選本機 AI 時使用,斷句和校正共用這一個模型。選跟翻譯不同的模型時,會另外啟動一個 llama-server
-(連接埠 = 上方位址 +1,記錄在 server\llama2.log),兩個模型同時佔顯示卡記憶體。純翻譯模型(PLaMo 3 Translate、HY-MT、Sakura)做不了斷句、校正,這裡要選通用模型(Qwen、Gemma 等)。</div>
+<div class="hint">「聽音重新辨識」選本機 AI 時才需要:聽音用的模型(沒有另外選就是「斷句 / 校正用的模型」)要能聽聲音(例如 Gemma 4 E4B),這裡選它的聲音模組(檔名含 mmproj)。</div>
+<div class="hint">「斷句 / 校正用的模型」是下方斷句、校正、聽音重新辨識、名詞搜尋的預設;各功能也可以在自己的區塊另外選資料夾裡的模型。
+同一個模型共用一個 llama-server,不同的模型各開一個(連接埠從上方位址往後加,記錄在 server\llama2.log~llama8.log),同時佔顯示卡記憶體。純翻譯模型(PLaMo 3 Translate、HY-MT、Sakura)做不了斷句、校正,這裡要選通用模型(Qwen、Gemma 等)。</div>
+<div class="row"><label>會用到的模型</label><div id="llamaPlan" class="msg" style="white-space:pre-line;line-height:1.7"></div></div>
 <details style="margin:0 0 6px 160px"><summary style="cursor:pointer;color:#aaa;font-size:13px">進階參數</summary>
 <div class="row" style="margin-left:-160px"><label>GPU 層數</label><input type="text" id="llamaNgl" placeholder="空白 = 自動" style="flex:0 0 100px"><span class="hint" style="margin:0">放不下顯示卡記憶體時可調小,例如 30;0 = 只用 CPU</span></div>
 <div class="row" style="margin-left:-160px"><label>context 長度</label><input type="number" id="llamaCtx" min="512" max="131072" step="512"><span class="hint" style="margin:0">字幕翻譯 4096 已足夠,越大越佔顯示卡記憶體</span></div>
@@ -263,7 +269,7 @@ Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;�
 <div id="llamaSlots"></div>
 <div class="row"><label>全部</label><button id="llamaStartBtn">立即啟動</button><button id="llamaStopBtn">關閉</button><span id="llamaMsg" class="msg"></span></div>
 <div class="hint">勾選後,開始字幕(或聊天室翻譯)且引擎是本機 llama-server 時,若上面的位址沒有回應就自動啟動本地 AI。
-內建啟動:直接執行 llama-server 載入選的模型,不顯示視窗,輸出寫在 server\llama.log(斷句 / 校正用的另外一個寫在 server\llama2.log);換模型後下次啟動會自動重開。
+內建啟動:直接執行 llama-server 載入選的模型,不顯示視窗,輸出寫在 server\llama.log(其他模型寫在 server\llama2.log~llama8.log);換模型後下次啟動會自動重開。
 上方每一列是一個 llama-server 的狀態(每幾秒更新),可以個別啟動、關閉、開啟記錄;「全部」一次啟動 / 關閉所有用到的。
 只有由擴充功能啟動的會在停止字幕「閒置自動關閉」分鐘後關閉,你自己開的不會被關;設為 0 則不自動關閉。</div>
 <div class="row"><label>提示詞預設</label><select id="llamaPreset">
@@ -342,7 +348,7 @@ Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;�
   <div class="row"><label>AI 斷句使用</label><select id="segAi"><option value="llama">本機 AI</option><option value="api">雲端 API</option></select></div>
   <div class="row segPick"><label>模型</label><input type="text" id="segModel" list="segModelList" placeholder="空白 = 跟翻譯設定相同"><button class="gray stepList" data-step="seg">取得模型清單</button></div>
   <div class="row segPick"><label></label><span id="segListMsg" class="msg"></span></div>
-  <div class="row segOwn"><label>模型</label><span class="ownStep" style="color:#8bc34a"></span></div>
+  <div class="row pick segOwn"><label>模型</label><select id="segFile"></select><span class="ownStep hint use" id="segUse"></span></div>
   <div class="row segLlama"><label>本機 AI 位址</label><input type="text" id="segUrl" placeholder="空白 = 跟翻譯設定相同"></div>
 </div>
 <datalist id="segModelList"></datalist>
@@ -353,7 +359,7 @@ Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;�
   <div class="row"><label>AI 校正使用</label><select id="fixAi"><option value="llama">本機 AI</option><option value="api">雲端 API</option></select></div>
   <div class="row fixPick"><label>模型</label><input type="text" id="fixModel" list="fixModelList" placeholder="空白 = 跟翻譯設定相同"><button class="gray stepList" data-step="fix">取得模型清單</button></div>
   <div class="row fixPick"><label></label><span id="fixListMsg" class="msg"></span></div>
-  <div class="row fixOwn"><label>模型</label><span class="ownStep" style="color:#8bc34a"></span></div>
+  <div class="row pick fixOwn"><label>模型</label><select id="fixFile"></select><span class="ownStep hint use" id="fixUse"></span></div>
   <div class="row fixLlama"><label>本機 AI 位址</label><input type="text" id="fixUrl" placeholder="空白 = 跟翻譯設定相同"></div>
   <div class="hint">字幕顯示校正後的原文,側邊面板保留「辨識原文」對照;AI 改動超過一半的內容時不採用。</div>
 </div>
@@ -365,7 +371,7 @@ Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;�
 <div class="recheckBox">
   <div class="row recheckLlama"><label>模型</label><input type="text" id="recheckModel" placeholder="空白 = 跟校正設定相同"></div>
   <div class="row recheckLlama"><label>本機 AI 位址</label><input type="text" id="recheckUrl" placeholder="空白 = 跟校正設定相同"></div>
-  <div class="row recheckOwn"><label>模型</label><span class="ownStep" style="color:#8bc34a"></span></div>
+  <div class="row pick recheckOwn"><label>模型</label><select id="recheckFile"></select><span class="ownStep hint use" id="recheckUse"></span></div>
   <div class="row recheckGemini"><label>Gemini 模型</label><input type="text" id="recheckGeminiModel" placeholder="空白 = 跟上方雲端 API 的 Gemini 模型相同"></div>
   <div class="hint">校正模型覺得「可能聽錯」,或符合規則(唱歌 / 背景音樂段落、字數跟聲音長度不成比例、同一段重複很多次)時,
 把那段聲音交給會聽聲音的 AI 重新辨識;改了就重新翻譯,側邊面板會註記原本的內容。每次最多等 10 秒。
@@ -381,7 +387,7 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
 <div class="row"><label>自動存檔</label><input type="checkbox" id="archiveOn"><span class="hint" style="margin:0">每場字幕依網址分資料夾存成 JSONL(需要服務啟動器)</span></div>
 <div class="row"><label>存檔資料夾</label><input type="text" id="archiveDir" placeholder="空白 = server\history"><button class="gray" id="archOpen">開啟資料夾</button><button class="gray" id="archBrowse">存檔瀏覽</button></div>
 <div class="row"><label></label><span id="archMsg" class="msg"></span></div>
-<div class="row"><label>保留天數</label><input type="number" id="archiveDays" min="0" max="3650" step="1" style="width:80px"><span class="hint" style="margin:0">0 = 永久保留;開始字幕時刪除過期的存檔</span></div>
+<div class="row"><label>保留天數</label><input type="number" id="archiveDays" min="0" max="3650" step="1" style="width:80px"><span class="hint" style="margin:0">0 = 永久保留;開始字幕時刪除過期的存檔(只刪本擴充功能產生的場次)</span></div>
 <div class="row"><label>另外輸出 SRT</label><input type="checkbox" id="archiveSrt"></div>
 <div class="row"><label>讀回上一場</label><input type="checkbox" id="archiveLoad"><span class="hint" style="margin:0">同一個網址再開字幕時,歷史面板上方顯示上一場的紀錄</span></div>
 <div class="hint">資料夾:youtube\影片ID、twitch\頻道、twitcasting\使用者\直播ID;其他網站用 其他\網域\路徑(查詢參數去掉,常見的影片 ID 參數保留)。
@@ -407,7 +413,7 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
   <span class="hint" style="margin:0">用這個 context 重新載入名詞搜尋用的模型(字幕停止中,或另外啟動時),一次能讀較多網頁 / 字幕內容;下次開始字幕時自動換回</span></div>
 <div class="hint">要用通用模型(Qwen、Gemma 等),純翻譯模型(PLaMo、HY-MT、Sakura)做不到。Gemma 4 E4B 支援到 128K context,context 32K 約多佔 1.8 GB 顯示卡記憶體。</div>
 
-<h2>聊天室 / 留言翻譯(YouTube、TwitCasting、Twitch)</h2>
+<h2>聊天室 / 留言 / 貼文翻譯(YouTube、TwitCasting、Twitch、X、Threads、Bluesky)</h2>
 <div class="row"><label>直播聊天室翻譯</label><input type="checkbox" id="chatTr"><span class="hint" style="margin:0">總開關;開啟後每個分頁還要各自開啟(預設關閉)</span></div>
 <div class="hint">分頁開關:聊天室標題列(Twitch 在「實況聊天室」標題後面 /「影片留言」標題右側、TwitCasting 在留言列表上方)的「譯 開 / 譯 關」,或工具列選單的「此分頁」。
 同時翻譯很多分頁會占用大量翻譯資源,只開正在看的分頁即可;分頁開關在重新整理後保留,關閉瀏覽器後清空。</div>
@@ -415,18 +421,18 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
   <option value="auto">全部自動翻譯</option>
   <option value="button">每則旁邊加「譯」按鈕,點了才翻</option>
 </select></div>
-<div class="row"><label>翻譯引擎</label><select id="chatEngine">
-  <option value="same">跟字幕相同</option>
+<div class="row pick"><label>翻譯引擎</label><select id="chatEngine">
+  <option value="same">跟上方「翻譯」相同</option>
   <option value="google">Google 翻譯</option>
   <option value="llama">本機 AI(llama-server、Ollama、LM Studio…)</option>
   <option value="api">雲端 AI API</option>
   <option value="deepl">DeepL</option>
-</select></div>
-<div class="row" id="chatLlamaRow"><label>本機 AI 模型</label><select id="chatLlamaSrc">
+</select><span class="hint use" id="chatEngUse"></span></div>
+<div class="row pick" id="chatLlamaRow"><label>本機 AI 模型</label><select id="chatLlamaSrc">
   <option value="same">跟翻譯相同</option>
   <option value="step">跟斷句 / 校正相同</option>
   <option value="custom">自訂位址與模型</option>
-</select><span class="hint" style="margin:0" id="chatLlamaHint"></span></div>
+</select><span class="hint use" id="chatLlamaHint"></span></div>
 <div class="row" id="chatLlamaCustom"><label>位址 / 模型</label><input type="text" id="chatLlamaUrl" placeholder="位址;空白 = 跟翻譯相同">
   <input type="text" id="chatLlamaModel" placeholder="模型名稱(llama-server 單一模型可留空)"></div>
 <div class="row" id="chatApiRow"><label>雲端 AI 模型</label><input type="text" id="chatApiModel" placeholder="空白 = 跟翻譯相同">
@@ -436,19 +442,48 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
 連字幕翻譯也會一起失敗。保護措施:所有 Google 請求至少間隔 0.7 秒;聊天室用 Google 時每 1.5 秒最多 1 則(上面設定更高也一樣);被擋過後 10 分鐘內自動放慢;
 被封鎖後聊天室暫停 60 秒,期間自動模式的訊息改放「譯」按鈕。熱鬧的聊天室建議用「點『譯』才翻」,或改用本機 llama。</div>
 <div class="row"><label>影片留言翻譯按鈕</label><input type="checkbox" id="commentTr"><span class="hint" style="margin:0">只有點了才翻,不受分頁開關限制</span></div>
+<div class="row"><label>貼文翻譯按鈕</label><input type="checkbox" id="postTr"><span class="hint" style="margin:0">X、Threads、Bluesky 每則貼文下方加「譯」按鈕;已是目標語言的貼文不顯示</span></div>
 <div class="hint">「直播聊天室翻譯」適用 YouTube 直播聊天室、TwitCasting 播放頁旁的留言列表(直播、存檔)、Twitch 直播聊天室與影片回放留言;
-「影片留言翻譯按鈕」適用 YouTube 影片留言區、社群貼文(單篇貼文、頻道「貼文」分頁、首頁 / 訂閱內容)與 TwitCasting「全部留言」頁。</div>
+「影片留言翻譯按鈕」適用 YouTube 影片留言區、社群貼文(單篇貼文、頻道「貼文」分頁、首頁 / 訂閱內容)與 TwitCasting「全部留言」頁。
+點「譯」時本機模型還在載入,會等載入完成再翻。</div>
 <div class="hint">譯文另起一行顯示在原文下方,原文的會員貼圖、表情、emoji 不受影響。已是目標語言、只有貼圖或符號的訊息不翻;
 與字幕用同一引擎時字幕優先。引擎的金鑰等設定沿用上方「翻譯」;本機 AI / 雲端 AI 的模型可在上方另外選(模型跟翻譯不同時,依模型名稱選提示詞格式:PLaMo、HY-MT、Sakura 用各自的格式,其他用通用模型);
 不帶字幕上下文,校正模式改為一般翻譯。
 開啟或更新擴充功能後,已開著的 YouTube 分頁要重新整理才會生效。</div>
+
+<h2>輸入 / 選取翻譯</h2>
+<div class="hint">不用開字幕也能用。<b>輸入翻譯</b>:點選任何網頁的輸入框,旁邊會出現懸浮球「譯」,打完字點它才翻譯(可拖曳移動,按右鍵回到預設位置);確認譯文後按 Tab 換掉原文(可用 Ctrl+Z 還原)。
+<b>選取翻譯</b>:選取網頁文字後按右鍵,選「翻譯成…」。</div>
+<div class="row pick"><label>翻譯引擎</label><select id="qtEngine">
+  <option value="same">跟上方「翻譯」相同</option>
+  <option value="google">Google 翻譯</option>
+  <option value="llama">本機 AI(llama-server、Ollama、LM Studio…)</option>
+  <option value="api">雲端 AI API</option>
+  <option value="deepl">DeepL</option>
+</select><span class="hint use" id="qtEngUse"></span></div>
+<div class="row pick" id="qtLlamaRow"><label>本機 AI 模型</label><select id="qtLlamaSrc">
+  <option value="same">跟翻譯相同</option>
+  <option value="step">跟斷句 / 校正相同</option>
+</select><span class="hint use" id="qtLlamaHint"></span></div>
+<div class="row"><label>所有網站都出現懸浮球</label><input type="checkbox" id="qtBall">
+  <span class="hint" style="margin:0">關閉時要在工具列選單、輸入框右鍵或 Alt+Shift+T 開啟目前的分頁才會出現</span></div>
+<div class="row"><label>排除的網站</label><textarea id="qtBlockTxt" rows="3" placeholder="一行一個網域,例如 docs.google.com"></textarea></div>
+<div class="hint">排除的網站(含子網域)不會出現懸浮球;也可以在工具列選單或輸入框右鍵選「這個網站不要出現懸浮球」。</div>
+<div class="row"><label>輸入翻譯的預設語言</label><select id="qtInSrc"></select>→<select id="qtInDst"></select>
+  <span class="hint" style="margin:0">每個分頁可以另外改,改過的只記在那個分頁,關閉分頁後清掉</span></div>
+<div class="row"><label>選取翻譯的語言</label><select id="qtSelDst"><option value="">跟上方「翻譯」的目標語言相同</option></select>
+  <span class="hint" style="margin:0">右鍵選單第一項;其他語言在「翻譯成其他語言」裡</span></div>
+<div class="row"><label>直播用語 / 術語表</label><input type="checkbox" id="qtTerms">
+  <span class="hint" style="margin:0">翻成字幕的目標語言時套用術語表;輸入中文翻成日文時反過來用(例:佩克拉 → ぺこら)。這次開瀏覽器後開過字幕才有術語表</span></div>
+<div class="hint">點了懸浮球,輸入框的文字才會送到選擇的翻譯引擎(本機 AI 不會離開電腦);密碼、信箱、電話、信用卡、驗證碼欄位不會出現懸浮球。
+PLaMo、HY-MT 等純翻譯模型支援的語言有限,Sakura 只能日翻中,其他語言請改用 Google 或通用模型。</div>
 
 <h2>字幕顯示</h2>
 <div class="row"><label>顯示字幕</label><input type="checkbox" id="overlay"></div>
 <div class="row"><label>顯示方式</label><select id="displayMode">
   <option value="float">網頁內懸浮框</option><option value="pip">獨立懸浮視窗(可拖到瀏覽器外)</option></select>
   <button class="gray" id="resetFloat">重設懸浮框位置</button></div>
-<div class="hint">網頁內懸浮框:滑鼠移上去後可拖曳移動、右下角拖曳縮放,全螢幕也會顯示。<br>
+<div class="hint">網頁內懸浮框:滑鼠移上去後可拖曳移動、拖曳四個角縮放,全螢幕也會顯示。<br>
   獨立懸浮視窗:永遠在最上層,可拖到螢幕任何位置。因瀏覽器限制,需在網頁上按 Alt+Shift+P 或懸浮框的 ⧉ 開啟。</div>
 <div class="row"><label>版面</label><select id="layout">
   <option value="combined">原文與譯文同一個框</option>

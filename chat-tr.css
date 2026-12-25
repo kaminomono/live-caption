@@ -84,3 +84,10 @@
 /* 譯文裡保留的連結(網址、#標籤、@提及、時間點) */
 .lc-ctr a { color: #3ea6ff; text-decoration: none; }
 .lc-ctr a:hover { text-decoration: underline; }
+/* X、Threads、Bluesky 的貼文:字型大小由程式設成跟原文相同 */
+.lc-cwrap.lc-post { margin: 2px 0; text-align: start; cursor: default; }
+.lc-cwrap.lc-post .lc-cbtn { font-size: 12px; line-height: 18px; color: inherit; opacity: .6; }
+.lc-cwrap.lc-post .lc-cbtn:hover { opacity: 1; color: #1d9bf0; }
+.lc-cwrap.lc-post .lc-ctr { color: inherit; opacity: 1; user-select: text; }
+.lc-cwrap.lc-post .lc-ctr.lc-dim { opacity: .6; }
+.lc-cwrap.lc-post .lc-ctr.lc-err { color: #e57373; }

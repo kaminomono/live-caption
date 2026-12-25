@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>翻譯</title>
+<meta name="viewport" content="width=device-width">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px "Microsoft JhengHei", "Yu Gothic UI", sans-serif; background: #181818; color: #eee; }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px 20px 40px; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 14px; }
+  h1 { font-size: 20px; margin: 0; } .sp { flex: 1; }
+  label { color: #bbb; font-size: 13px; }
+  select { background: #262626; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 5px 6px; font: inherit; font-size: 13px; }
+  button { font: inherit; font-size: 13px; padding: 5px 12px; border: 0; border-radius: 4px; background: #424242; color: #fff; cursor: pointer; }
+  button:hover { background: #555; } button:disabled { opacity: .4; cursor: default; }
+  button:focus-visible, select:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 1px; }
+  .panes { display: grid; grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); border: 1px solid #3a3a3a; border-radius: 8px; background: #1f1f1f; }
+  .langs { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; padding: 6px 8px; border-bottom: 1px solid #333; min-height: 46px; }
+  .langs .chip { background: none; color: #bbb; border-radius: 4px; padding: 6px 10px; }
+  .langs .chip:hover { background: #2e2e2e; } .langs .chip.on { color: #8ab4f8; font-weight: bold; box-shadow: inset 0 -2px #8ab4f8; border-radius: 4px 4px 0 0; }
+  .langs select { margin-left: auto; }
+  .mid { display: flex; justify-content: center; align-items: center; border-bottom: 1px solid #333; }
+  #swap { background: none; font-size: 18px; padding: 4px 8px; } #swap:hover { background: #2e2e2e; }
+  .pane { grid-row: 2; display: flex; flex-direction: column; min-width: 0; }
+  .pane.s { grid-column: 1; } .pane.t { grid-column: 2 / 4; border-left: 1px solid #333; background: #222; border-radius: 0 0 8px 0; }
+  #src, #out { font: 20px/1.6 "Microsoft JhengHei", "Yu Gothic UI", "Noto Sans TC", sans-serif; padding: 14px 16px; min-height: 300px; width: 100%; }
+  #src { background: none; color: #eee; border: 0; outline: 0; resize: none; overflow: hidden; display: block; }
+  .pane.s:focus-within { box-shadow: inset 0 0 0 1px #8ab4f8; border-radius: 0 0 0 8px; }
+  #src.long, #out.long { font-size: 16px; }
+  #out { white-space: pre-wrap; overflow-wrap: anywhere; flex: 1; } #out.wait { color: #888; } #out.err { color: #ef9a9a; font-size: 15px; }
+  .foot { display: flex; gap: 8px; align-items: center; padding: 8px 12px; font-size: 12px; color: #9e9e9e; min-height: 46px; margin-top: auto; }
+  #warn { color: #ffb74d; }
+  .hint { color: #888; font-size: 12px; margin-top: 10px; }
+  @media (max-width: 720px) {
+    .panes { grid-template-columns: minmax(0, 1fr); } .pane.s, .pane.t { grid-column: 1; grid-row: auto; border-left: 0; }
+    .langs.sl { order: 1; } .pane.s { order: 2; } .mid { order: 3; border-top: 1px solid #333; } .langs.tl { order: 4; } .pane.t { order: 5; border-radius: 0 0 8px 8px; }
+    #src, #out { min-height: 150px; }
+  }
+</style></head>
+<body><main>
+  <header><h1>翻譯</h1><span class="sp"></span>
+    <label>引擎 <select id="engine"><option value="">依設定頁</option><option value="google">Google 翻譯</option><option value="llama">本機 AI</option>
+      <option value="api">雲端 AI API</option><option value="deepl">DeepL</option></select></label>
+    <label title="套用翻譯術語表與內建直播用語;翻一般文章時可以關掉"><input type="checkbox" id="terms"> 直播用語 / 術語表</label>
+    <button id="opt">設定</button></header>
+  <div class="panes">
+    <div class="langs sl"><span id="srcChips"></span><select id="srcSel" aria-label="原文語言"></select></div>
+    <div class="mid"><button id="swap" title="對調語言與文字" aria-label="對調語言">⇄</button></div>
+    <div class="langs tl"><span id="dstChips"></span><select id="dstSel" aria-label="目標語言"></select></div>
+    <div class="pane s"><textarea id="src" maxlength="5000" placeholder="輸入或貼上文字" autofocus aria-label="原文"></textarea>
+      <div class="foot"><button id="clear">清除</button><span class="sp"></span><span id="cnt">0 / 5000</span></div></div>
+    <div class="pane t"><div id="out" aria-live="polite"></div>
+      <div class="foot"><button id="copy" disabled>複製</button><button id="redo" disabled title="不用快取,再翻一次">重新翻譯</button><span class="sp"></span><span id="warn"></span><span id="by"></span></div></div>
+  </div>
+  <div class="hint">停止打字後自動翻譯。引擎的金鑰、模型沿用設定頁「翻譯」。</div>
+</main>
+<script src="defaults.js"></script>
+<script src="translate.js"></script>
+</body></html>

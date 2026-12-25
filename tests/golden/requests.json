@@ -1,0 +1,3624 @@
+{
+ "AI斷句+校正": {
+  "結果": [
+   {
+    "text": "今日は配信を、始めます。",
+    "type": "entry-merge"
+   },
+   {
+    "err": "",
+    "fix": "今日は配信を始めます。",
+    "note": "",
+    "tr": "譯<今日は配信を始めます。>",
+    "type": "entry-update"
+   }
+  ],
+  "請求": [
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的斷句助手。輸入是語音辨識依停頓切出的片段(依時間順序),一句話可能被切成好幾段,也可能好幾句擠在同一段。\n請重新組成完整、自然的句子:合併被切斷的句子,把擠在一起的不同句子分開,視需要補上句尾標點。\n同時只修正明顯的語音辨識錯字(同音字、人名、專有名詞寫錯),沒把握就保持原樣;不要潤飾、不要增刪內容。\n句子讀起來不合理、很可能聽錯但不知道怎麼改時,該句的 unsure 設為 true。\n只輸出 JSON:{\"sentences\":[{\"src\":\"句子1\",\"unsure\":false}]}",
+       "role": "system"
+      },
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【前文】\n今日は新しいゲームを遊びます。\nスパチャありがとうございます、とても嬉しいです。\n今日は配信を、始めます。\n【片段】\n1. 今日は配信を、\n2. 始めます。",
+       "role": "user"
+      }
+     ],
+     "model": "gemma",
+     "response_format": {
+      "schema": {
+       "properties": {
+        "sentences": {
+         "items": {
+          "properties": {
+           "src": {
+            "type": "string"
+           },
+           "unsure": {
+            "type": "boolean"
+           }
+          },
+          "required": [
+           "src",
+           "unsure"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        }
+       },
+       "required": [
+        "sentences"
+       ],
+       "type": "object"
+      },
+      "type": "json_object"
+     },
+     "stream": false,
+     "temperature": 0.2
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "glossary": [
+       {
+        "source": "配信",
+        "target": "直播"
+       }
+      ],
+      "source_lang": "ja",
+      "target_lang": "zh-hant"
+     },
+     "frequency_penalty": 0,
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "今日は配信を、始めます。",
+       "role": "user"
+      },
+      {
+       "content": "譯<今日は配信を、始めます。>",
+       "role": "assistant"
+      },
+      {
+       "content": "今日は配信を始めます。",
+       "role": "user"
+      }
+     ],
+     "model": "plamo-3-translate",
+     "presence_penalty": 0,
+     "stop": [
+      "<|plamo:tag|>",
+      "<|plamo:bos|>"
+     ],
+     "stream": false,
+     "temperature": 0
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   }
+  ]
+ },
+ "api-claude-correct": {
+  "字幕": [
+   {
+    "body": {
+     "max_tokens": 400,
+     "messages": [
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【譯名對照】ぺこら=佩克拉、配信=直播\n【前文】\nスパチャありがとうございます、とても嬉しいです。 → 譯<スパチャありがとうございます、とても嬉しいです。>\n【辨識結果】ぺこらの配信が始まりました。",
+       "role": "user"
+      }
+     ],
+     "model": "claude-x",
+     "system": "你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n2. tr:把修正後的句子翻譯成自然口語的台灣繁體中文。\n翻譯風格補充:你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n只輸出 JSON:{\"fix\":\"…\",\"tr\":\"…\"}",
+     "temperature": 0.2
+    },
+    "headers": {
+     "anthropic-dangerous-direct-browser-access": "true",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "k-claude"
+    },
+    "url": "https://api.anthropic.com/v1/messages"
+   },
+   {
+    "body": {
+     "max_tokens": 400,
+     "messages": [
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【前文】\nぺこらの配信が始まりました。 → 翻好了\n【辨識結果】今日は新しいゲームを遊びます。",
+       "role": "user"
+      }
+     ],
+     "model": "claude-x",
+     "system": "你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n2. tr:把修正後的句子翻譯成自然口語的台灣繁體中文。\n翻譯風格補充:你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n只輸出 JSON:{\"fix\":\"…\",\"tr\":\"…\"}",
+     "temperature": 0.2
+    },
+    "headers": {
+     "anthropic-dangerous-direct-browser-access": "true",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "k-claude"
+    },
+    "url": "https://api.anthropic.com/v1/messages"
+   },
+   {
+    "body": {
+     "max_tokens": 400,
+     "messages": [
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【譯名對照】スパチャ=SC\n【前文】\nスパチャありがとうございます、とても嬉しいです。 → 譯<スパチャありがとうございます、とても嬉しいです。>\nぺこらの配信が始まりました。 → 翻好了\n今日は新しいゲームを遊びます。 → 翻好了\n【辨識結果】スパチャありがとうございます、とても嬉しいです。",
+       "role": "user"
+      }
+     ],
+     "model": "claude-x",
+     "system": "你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n2. tr:把修正後的句子翻譯成自然口語的台灣繁體中文。\n翻譯風格補充:你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n只輸出 JSON:{\"fix\":\"…\",\"tr\":\"…\"}",
+     "temperature": 0.2
+    },
+    "headers": {
+     "anthropic-dangerous-direct-browser-access": "true",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "k-claude"
+    },
+    "url": "https://api.anthropic.com/v1/messages"
+   }
+  ],
+  "字幕結果": [
+   [
+    "翻好了",
+    "",
+    ""
+   ],
+   [
+    "翻好了",
+    "",
+    ""
+   ],
+   [
+    "翻好了",
+    "",
+    ""
+   ]
+  ],
+  "留言": [
+   {
+    "by": "Claude",
+    "fb": false,
+    "fbFrom": "",
+    "tr": "譯<ぺこら可愛いね、また明日も見に来ます>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "max_tokens": 400,
+      "messages": [
+       {
+        "content": "【譯名對照,請照用】\nぺこら → 佩克拉\n\n【請翻譯這一句】\nぺこら可愛いね、また明日も見に来ます",
+        "role": "user"
+       }
+      ],
+      "model": "claude-x",
+      "system": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+      "temperature": 0.3
+     },
+     "headers": {
+      "anthropic-dangerous-direct-browser-access": "true",
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+      "x-api-key": "k-claude"
+     },
+     "url": "https://api.anthropic.com/v1/messages"
+    }
+   ]
+  ],
+  "翻譯頁面": [
+   {
+    "by": "Claude",
+    "same": false,
+    "src": "ja",
+    "tr": "譯<二行目です。>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "【請翻譯這一句】\n一行目です。\n\n二行目です。",
+        "role": "user"
+       }
+      ],
+      "model": "claude-x",
+      "system": "你是專業翻譯。請把使用者給的文字翻譯成英文(English)。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。原文可能夾雜英文的詞,夾雜的詞照用,其他部分全部翻譯。\n目標語言:en",
+      "temperature": 0.3
+     },
+     "headers": {
+      "anthropic-dangerous-direct-browser-access": "true",
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+      "x-api-key": "k-claude"
+     },
+     "url": "https://api.anthropic.com/v1/messages"
+    }
+   ]
+  ],
+  "輸入": [
+   {
+    "by": "Claude",
+    "same": false,
+    "src": "zh",
+    "tr": "譯<佩克拉今天好可愛,謝謝直播>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "【譯名對照,請照用】\n佩克拉 → ぺこら\n\n【請翻譯這一句】\n佩克拉今天好可愛,謝謝直播",
+        "role": "user"
+       }
+      ],
+      "model": "claude-x",
+      "system": "你是專業翻譯。請把使用者給的文字翻譯成日文(Japanese)。這是使用者要在網頁上送出的訊息(聊天、留言),用自然口語的說法。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。\n目標語言:ja",
+      "temperature": 0.3
+     },
+     "headers": {
+      "anthropic-dangerous-direct-browser-access": "true",
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+      "x-api-key": "k-claude"
+     },
+     "url": "https://api.anthropic.com/v1/messages"
+    }
+   ]
+  ]
+ },
+ "api-claude-generic": {
+  "字幕": [
+   {
+    "body": {
+     "max_tokens": 400,
+     "messages": [
+      {
+       "content": "【譯名對照,請照用】\nぺこら → 佩克拉\n配信 → 直播\n\n【前文(僅供參考,不要翻譯)】\nスパチャありがとうございます、とても嬉しいです。\n→ 翻好了\n\n【請翻譯這一句】\nぺこらの配信が始まりました。",
+       "role": "user"
+      }
+     ],
+     "model": "claude-x",
+     "system": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+     "temperature": 0.3
+    },
+    "headers": {
+     "anthropic-dangerous-direct-browser-access": "true",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "k-claude"
+    },
+    "url": "https://api.anthropic.com/v1/messages"
+   },
+   {
+    "body": {
+     "max_tokens": 400,
+     "messages": [
+      {
+       "content": "【前文(僅供參考,不要翻譯)】\nぺこらの配信が始まりました。\n→ 譯<ぺこらの配信が始まりました。>\n\n【請翻譯這一句】\n今日は新しいゲームを遊びます。",
+       "role": "user"
+      }
+     ],
+     "model": "claude-x",
+     "system": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+     "temperature": 0.3
+    },
+    "headers": {
+     "anthropic-dangerous-direct-browser-access": "true",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "k-claude"
+    },
+    "url": "https://api.anthropic.com/v1/messages"
+   },
+   {
+    "body": {
+     "max_tokens": 400,
+     "messages": [
+      {
+       "content": "【譯名對照,請照用】\nスパチャ → SC\n\n【前文(僅供參考,不要翻譯)】\nスパチャありがとうございます、とても嬉しいです。\n→ 翻好了\nぺこらの配信が始まりました。\n→ 譯<ぺこらの配信が始まりました。>\n今日は新しいゲームを遊びます。\n→ 譯<今日は新しいゲームを遊びます。>\n\n【請翻譯這一句】\nスパチャありがとうございます、とても嬉しいです。",
+       "role": "user"
+      }
+     ],
+     "model": "claude-x",
+     "system": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+     "temperature": 0.3
+    },
+    "headers": {
+     "anthropic-dangerous-direct-browser-access": "true",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "k-claude"
+    },
+    "url": "https://api.anthropic.com/v1/messages"
+   }
+  ],
+  "字幕結果": [
+   [
+    "譯<ぺこらの配信が始まりました。>",
+    "",
+    ""
+   ],
+   [
+    "譯<今日は新しいゲームを遊びます。>",
+    "",
+    ""
+   ],
+   [
+    "譯<スパチャありがとうございます、とても嬉しいです。>",
+    "",
+    ""
+   ]
+  ],
+  "留言": [
+   {
+    "by": "Claude",
+    "fb": false,
+    "fbFrom": "",
+    "tr": "譯<ぺこら可愛いね、また明日も見に来ます>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "max_tokens": 400,
+      "messages": [
+       {
+        "content": "【譯名對照,請照用】\nぺこら → 佩克拉\n\n【請翻譯這一句】\nぺこら可愛いね、また明日も見に来ます",
+        "role": "user"
+       }
+      ],
+      "model": "claude-x",
+      "system": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+      "temperature": 0.3
+     },
+     "headers": {
+      "anthropic-dangerous-direct-browser-access": "true",
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+      "x-api-key": "k-claude"
+     },
+     "url": "https://api.anthropic.com/v1/messages"
+    }
+   ]
+  ],
+  "翻譯頁面": [
+   {
+    "by": "Claude",
+    "same": false,
+    "src": "ja",
+    "tr": "譯<二行目です。>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "【請翻譯這一句】\n一行目です。\n\n二行目です。",
+        "role": "user"
+       }
+      ],
+      "model": "claude-x",
+      "system": "你是專業翻譯。請把使用者給的文字翻譯成英文(English)。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。原文可能夾雜英文的詞,夾雜的詞照用,其他部分全部翻譯。\n目標語言:en",
+      "temperature": 0.3
+     },
+     "headers": {
+      "anthropic-dangerous-direct-browser-access": "true",
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+      "x-api-key": "k-claude"
+     },
+     "url": "https://api.anthropic.com/v1/messages"
+    }
+   ]
+  ],
+  "輸入": [
+   {
+    "by": "Claude",
+    "same": false,
+    "src": "zh",
+    "tr": "譯<佩克拉今天好可愛,謝謝直播>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "【譯名對照,請照用】\n佩克拉 → ぺこら\n\n【請翻譯這一句】\n佩克拉今天好可愛,謝謝直播",
+        "role": "user"
+       }
+      ],
+      "model": "claude-x",
+      "system": "你是專業翻譯。請把使用者給的文字翻譯成日文(Japanese)。這是使用者要在網頁上送出的訊息(聊天、留言),用自然口語的說法。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。\n目標語言:ja",
+      "temperature": 0.3
+     },
+     "headers": {
+      "anthropic-dangerous-direct-browser-access": "true",
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+      "x-api-key": "k-claude"
+     },
+     "url": "https://api.anthropic.com/v1/messages"
+    }
+   ]
+  ]
+ },
+ "api-gemini-correct": {
+  "字幕": [
+   {
+    "body": {
+     "contents": [
+      {
+       "parts": [
+        {
+         "text": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【譯名對照】ぺこら=佩克拉、配信=直播\n【前文】\nスパチャありがとうございます、とても嬉しいです。 → 譯<スパチャありがとうございます、とても嬉しいです。>\n【辨識結果】ぺこらの配信が始まりました。"
+        }
+       ],
+       "role": "user"
+      }
+     ],
+     "generationConfig": {
+      "maxOutputTokens": 400,
+      "responseMimeType": "application/json",
+      "temperature": 0.2,
+      "thinkingConfig": {
+       "thinkingBudget": 0
+      }
+     },
+     "systemInstruction": {
+      "parts": [
+       {
+        "text": "你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n2. tr:把修正後的句子翻譯成自然口語的台灣繁體中文。\n翻譯風格補充:你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n只輸出 JSON:{\"fix\":\"…\",\"tr\":\"…\"}"
+       }
+      ]
+     }
+    },
+    "headers": {
+     "content-type": "application/json",
+     "x-goog-api-key": "k-gemini"
+    },
+    "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent"
+   },
+   {
+    "body": {
+     "contents": [
+      {
+       "parts": [
+        {
+         "text": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【前文】\nぺこらの配信が始まりました。 → 翻好了\n【辨識結果】今日は新しいゲームを遊びます。"
+        }
+       ],
+       "role": "user"
+      }
+     ],
+     "generationConfig": {
+      "maxOutputTokens": 400,
+      "responseMimeType": "application/json",
+      "temperature": 0.2,
+      "thinkingConfig": {
+       "thinkingBudget": 0
+      }
+     },
+     "systemInstruction": {
+      "parts": [
+       {
+        "text": "你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n2. tr:把修正後的句子翻譯成自然口語的台灣繁體中文。\n翻譯風格補充:你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n只輸出 JSON:{\"fix\":\"…\",\"tr\":\"…\"}"
+       }
+      ]
+     }
+    },
+    "headers": {
+     "content-type": "application/json",
+     "x-goog-api-key": "k-gemini"
+    },
+    "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent"
+   },
+   {
+    "body": {
+     "contents": [
+      {
+       "parts": [
+        {
+         "text": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【譯名對照】スパチャ=SC\n【前文】\nスパチャありがとうございます、とても嬉しいです。 → 譯<スパチャありがとうございます、とても嬉しいです。>\nぺこらの配信が始まりました。 → 翻好了\n今日は新しいゲームを遊びます。 → 翻好了\n【辨識結果】スパチャありがとうございます、とても嬉しいです。"
+        }
+       ],
+       "role": "user"
+      }
+     ],
+     "generationConfig": {
+      "maxOutputTokens": 400,
+      "responseMimeType": "application/json",
+      "temperature": 0.2,
+      "thinkingConfig": {
+       "thinkingBudget": 0
+      }
+     },
+     "systemInstruction": {
+      "parts": [
+       {
+        "text": "你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n2. tr:把修正後的句子翻譯成自然口語的台灣繁體中文。\n翻譯風格補充:你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n只輸出 JSON:{\"fix\":\"…\",\"tr\":\"…\"}"
+       }
+      ]
+     }
+    },
+    "headers": {
+     "content-type": "application/json",
+     "x-goog-api-key": "k-gemini"
+    },
+    "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent"
+   }
+  ],
+  "字幕結果": [
+   [
+    "翻好了",
+    "",
+    ""
+   ],
+   [
+    "翻好了",
+    "",
+    ""
+   ],
+   [
+    "翻好了",
+    "",
+    ""
+   ]
+  ],
+  "留言": [
+   {
+    "by": "Gemini",
+    "fb": false,
+    "fbFrom": "",
+    "tr": "譯<ぺこら可愛いね、また明日も見に来ます>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "contents": [
+       {
+        "parts": [
+         {
+          "text": "【譯名對照,請照用】\nぺこら → 佩克拉\n\n【請翻譯這一句】\nぺこら可愛いね、また明日も見に来ます"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "generationConfig": {
+       "maxOutputTokens": 400,
+       "temperature": 0.3,
+       "thinkingConfig": {
+        "thinkingBudget": 0
+       }
+      },
+      "systemInstruction": {
+       "parts": [
+        {
+         "text": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW"
+        }
+       ]
+      }
+     },
+     "headers": {
+      "content-type": "application/json",
+      "x-goog-api-key": "k-gemini"
+     },
+     "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent"
+    }
+   ]
+  ],
+  "翻譯頁面": [
+   {
+    "by": "Gemini",
+    "same": false,
+    "src": "ja",
+    "tr": "譯<二行目です。>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "contents": [
+       {
+        "parts": [
+         {
+          "text": "【請翻譯這一句】\n一行目です。\n\n二行目です。"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "generationConfig": {
+       "maxOutputTokens": 300,
+       "temperature": 0.3,
+       "thinkingConfig": {
+        "thinkingBudget": 0
+       }
+      },
+      "systemInstruction": {
+       "parts": [
+        {
+         "text": "你是專業翻譯。請把使用者給的文字翻譯成英文(English)。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。原文可能夾雜英文的詞,夾雜的詞照用,其他部分全部翻譯。\n目標語言:en"
+        }
+       ]
+      }
+     },
+     "headers": {
+      "content-type": "application/json",
+      "x-goog-api-key": "k-gemini"
+     },
+     "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent"
+    }
+   ]
+  ],
+  "輸入": [
+   {
+    "by": "Gemini",
+    "same": false,
+    "src": "zh",
+    "tr": "譯<佩克拉今天好可愛,謝謝直播>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "contents": [
+       {
+        "parts": [
+         {
+          "text": "【譯名對照,請照用】\n佩克拉 → ぺこら\n\n【請翻譯這一句】\n佩克拉今天好可愛,謝謝直播"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "generationConfig": {
+       "maxOutputTokens": 300,
+       "temperature": 0.3,
+       "thinkingConfig": {
+        "thinkingBudget": 0
+       }
+      },
+      "systemInstruction": {
+       "parts": [
+        {
+         "text": "你是專業翻譯。請把使用者給的文字翻譯成日文(Japanese)。這是使用者要在網頁上送出的訊息(聊天、留言),用自然口語的說法。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。\n目標語言:ja"
+        }
+       ]
+      }
+     },
+     "headers": {
+      "content-type": "application/json",
+      "x-goog-api-key": "k-gemini"
+     },
+     "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent"
+    }
+   ]
+  ]
+ },
+ "api-gemini-generic": {
+  "字幕": [
+   {
+    "body": {
+     "contents": [
+      {
+       "parts": [
+        {
+         "text": "【譯名對照,請照用】\nぺこら → 佩克拉\n配信 → 直播\n\n【前文(僅供參考,不要翻譯)】\nスパチャありがとうございます、とても嬉しいです。\n→ 翻好了\n\n【請翻譯這一句】\nぺこらの配信が始まりました。"
+        }
+       ],
+       "role": "user"
+      }
+     ],
+     "generationConfig": {
+      "maxOutputTokens": 400,
+      "temperature": 0.3,
+      "thinkingConfig": {
+       "thinkingBudget": 0
+      }
+     },
+     "systemInstruction": {
+      "parts": [
+       {
+        "text": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW"
+       }
+      ]
+     }
+    },
+    "headers": {
+     "content-type": "application/json",
+     "x-goog-api-key": "k-gemini"
+    },
+    "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent"
+   },
+   {
+    "body": {
+     "contents": [
+      {
+       "parts": [
+        {
+         "text": "【前文(僅供參考,不要翻譯)】\nぺこらの配信が始まりました。\n→ 譯<ぺこらの配信が始まりました。>\n\n【請翻譯這一句】\n今日は新しいゲームを遊びます。"
+        }
+       ],
+       "role": "user"
+      }
+     ],
+     "generationConfig": {
+      "maxOutputTokens": 400,
+      "temperature": 0.3,
+      "thinkingConfig": {
+       "thinkingBudget": 0
+      }
+     },
+     "systemInstruction": {
+      "parts": [
+       {
+        "text": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW"
+       }
+      ]
+     }
+    },
+    "headers": {
+     "content-type": "application/json",
+     "x-goog-api-key": "k-gemini"
+    },
+    "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent"
+   },
+   {
+    "body": {
+     "contents": [
+      {
+       "parts": [
+        {
+         "text": "【譯名對照,請照用】\nスパチャ → SC\n\n【前文(僅供參考,不要翻譯)】\nスパチャありがとうございます、とても嬉しいです。\n→ 翻好了\nぺこらの配信が始まりました。\n→ 譯<ぺこらの配信が始まりました。>\n今日は新しいゲームを遊びます。\n→ 譯<今日は新しいゲームを遊びます。>\n\n【請翻譯這一句】\nスパチャありがとうございます、とても嬉しいです。"
+        }
+       ],
+       "role": "user"
+      }
+     ],
+     "generationConfig": {
+      "maxOutputTokens": 400,
+      "temperature": 0.3,
+      "thinkingConfig": {
+       "thinkingBudget": 0
+      }
+     },
+     "systemInstruction": {
+      "parts": [
+       {
+        "text": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW"
+       }
+      ]
+     }
+    },
+    "headers": {
+     "content-type": "application/json",
+     "x-goog-api-key": "k-gemini"
+    },
+    "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent"
+   }
+  ],
+  "字幕結果": [
+   [
+    "譯<ぺこらの配信が始まりました。>",
+    "",
+    ""
+   ],
+   [
+    "譯<今日は新しいゲームを遊びます。>",
+    "",
+    ""
+   ],
+   [
+    "譯<スパチャありがとうございます、とても嬉しいです。>",
+    "",
+    ""
+   ]
+  ],
+  "留言": [
+   {
+    "by": "Gemini",
+    "fb": false,
+    "fbFrom": "",
+    "tr": "譯<ぺこら可愛いね、また明日も見に来ます>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "contents": [
+       {
+        "parts": [
+         {
+          "text": "【譯名對照,請照用】\nぺこら → 佩克拉\n\n【請翻譯這一句】\nぺこら可愛いね、また明日も見に来ます"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "generationConfig": {
+       "maxOutputTokens": 400,
+       "temperature": 0.3,
+       "thinkingConfig": {
+        "thinkingBudget": 0
+       }
+      },
+      "systemInstruction": {
+       "parts": [
+        {
+         "text": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW"
+        }
+       ]
+      }
+     },
+     "headers": {
+      "content-type": "application/json",
+      "x-goog-api-key": "k-gemini"
+     },
+     "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent"
+    }
+   ]
+  ],
+  "翻譯頁面": [
+   {
+    "by": "Gemini",
+    "same": false,
+    "src": "ja",
+    "tr": "譯<二行目です。>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "contents": [
+       {
+        "parts": [
+         {
+          "text": "【請翻譯這一句】\n一行目です。\n\n二行目です。"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "generationConfig": {
+       "maxOutputTokens": 300,
+       "temperature": 0.3,
+       "thinkingConfig": {
+        "thinkingBudget": 0
+       }
+      },
+      "systemInstruction": {
+       "parts": [
+        {
+         "text": "你是專業翻譯。請把使用者給的文字翻譯成英文(English)。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。原文可能夾雜英文的詞,夾雜的詞照用,其他部分全部翻譯。\n目標語言:en"
+        }
+       ]
+      }
+     },
+     "headers": {
+      "content-type": "application/json",
+      "x-goog-api-key": "k-gemini"
+     },
+     "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent"
+    }
+   ]
+  ],
+  "輸入": [
+   {
+    "by": "Gemini",
+    "same": false,
+    "src": "zh",
+    "tr": "譯<佩克拉今天好可愛,謝謝直播>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "contents": [
+       {
+        "parts": [
+         {
+          "text": "【譯名對照,請照用】\n佩克拉 → ぺこら\n\n【請翻譯這一句】\n佩克拉今天好可愛,謝謝直播"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "generationConfig": {
+       "maxOutputTokens": 300,
+       "temperature": 0.3,
+       "thinkingConfig": {
+        "thinkingBudget": 0
+       }
+      },
+      "systemInstruction": {
+       "parts": [
+        {
+         "text": "你是專業翻譯。請把使用者給的文字翻譯成日文(Japanese)。這是使用者要在網頁上送出的訊息(聊天、留言),用自然口語的說法。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。\n目標語言:ja"
+        }
+       ]
+      }
+     },
+     "headers": {
+      "content-type": "application/json",
+      "x-goog-api-key": "k-gemini"
+     },
+     "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent"
+    }
+   ]
+  ]
+ },
+ "api-openai-correct": {
+  "字幕": [
+   {
+    "body": {
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n2. tr:把修正後的句子翻譯成自然口語的台灣繁體中文。\n翻譯風格補充:你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n只輸出 JSON:{\"fix\":\"…\",\"tr\":\"…\"}",
+       "role": "system"
+      },
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【譯名對照】ぺこら=佩克拉、配信=直播\n【前文】\nスパチャありがとうございます、とても嬉しいです。 → 譯<スパチャありがとうございます、とても嬉しいです。>\n【辨識結果】ぺこらの配信が始まりました。",
+       "role": "user"
+      }
+     ],
+     "model": "gpt-x",
+     "response_format": {
+      "type": "json_object"
+     },
+     "temperature": 0.2
+    },
+    "headers": {
+     "authorization": "Bearer k-openai",
+     "content-type": "application/json"
+    },
+    "url": "https://api.openai.com/v1/chat/completions"
+   },
+   {
+    "body": {
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n2. tr:把修正後的句子翻譯成自然口語的台灣繁體中文。\n翻譯風格補充:你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n只輸出 JSON:{\"fix\":\"…\",\"tr\":\"…\"}",
+       "role": "system"
+      },
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【前文】\nぺこらの配信が始まりました。 → 翻好了\n【辨識結果】今日は新しいゲームを遊びます。",
+       "role": "user"
+      }
+     ],
+     "model": "gpt-x",
+     "response_format": {
+      "type": "json_object"
+     },
+     "temperature": 0.2
+    },
+    "headers": {
+     "authorization": "Bearer k-openai",
+     "content-type": "application/json"
+    },
+    "url": "https://api.openai.com/v1/chat/completions"
+   },
+   {
+    "body": {
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n2. tr:把修正後的句子翻譯成自然口語的台灣繁體中文。\n翻譯風格補充:你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n只輸出 JSON:{\"fix\":\"…\",\"tr\":\"…\"}",
+       "role": "system"
+      },
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【譯名對照】スパチャ=SC\n【前文】\nスパチャありがとうございます、とても嬉しいです。 → 譯<スパチャありがとうございます、とても嬉しいです。>\nぺこらの配信が始まりました。 → 翻好了\n今日は新しいゲームを遊びます。 → 翻好了\n【辨識結果】スパチャありがとうございます、とても嬉しいです。",
+       "role": "user"
+      }
+     ],
+     "model": "gpt-x",
+     "response_format": {
+      "type": "json_object"
+     },
+     "temperature": 0.2
+    },
+    "headers": {
+     "authorization": "Bearer k-openai",
+     "content-type": "application/json"
+    },
+    "url": "https://api.openai.com/v1/chat/completions"
+   }
+  ],
+  "字幕結果": [
+   [
+    "翻好了",
+    "",
+    ""
+   ],
+   [
+    "翻好了",
+    "",
+    ""
+   ],
+   [
+    "翻好了",
+    "",
+    ""
+   ]
+  ],
+  "留言": [
+   {
+    "by": "API",
+    "fb": false,
+    "fbFrom": "",
+    "tr": "譯<ぺこら可愛いね、また明日も見に来ます>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+        "role": "system"
+       },
+       {
+        "content": "【譯名對照,請照用】\nぺこら → 佩克拉\n\n【請翻譯這一句】\nぺこら可愛いね、また明日も見に来ます",
+        "role": "user"
+       }
+      ],
+      "model": "gpt-x",
+      "temperature": 0.3
+     },
+     "headers": {
+      "authorization": "Bearer k-openai",
+      "content-type": "application/json"
+     },
+     "url": "https://api.openai.com/v1/chat/completions"
+    }
+   ]
+  ],
+  "翻譯頁面": [
+   {
+    "by": "API",
+    "same": false,
+    "src": "ja",
+    "tr": "譯<二行目です。>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "你是專業翻譯。請把使用者給的文字翻譯成英文(English)。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。原文可能夾雜英文的詞,夾雜的詞照用,其他部分全部翻譯。\n目標語言:en",
+        "role": "system"
+       },
+       {
+        "content": "【請翻譯這一句】\n一行目です。\n\n二行目です。",
+        "role": "user"
+       }
+      ],
+      "model": "gpt-x",
+      "temperature": 0.3
+     },
+     "headers": {
+      "authorization": "Bearer k-openai",
+      "content-type": "application/json"
+     },
+     "url": "https://api.openai.com/v1/chat/completions"
+    }
+   ]
+  ],
+  "輸入": [
+   {
+    "by": "API",
+    "same": false,
+    "src": "zh",
+    "tr": "譯<佩克拉今天好可愛,謝謝直播>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "你是專業翻譯。請把使用者給的文字翻譯成日文(Japanese)。這是使用者要在網頁上送出的訊息(聊天、留言),用自然口語的說法。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。\n目標語言:ja",
+        "role": "system"
+       },
+       {
+        "content": "【譯名對照,請照用】\n佩克拉 → ぺこら\n\n【請翻譯這一句】\n佩克拉今天好可愛,謝謝直播",
+        "role": "user"
+       }
+      ],
+      "model": "gpt-x",
+      "temperature": 0.3
+     },
+     "headers": {
+      "authorization": "Bearer k-openai",
+      "content-type": "application/json"
+     },
+     "url": "https://api.openai.com/v1/chat/completions"
+    }
+   ]
+  ]
+ },
+ "api-openai-generic": {
+  "字幕": [
+   {
+    "body": {
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+       "role": "system"
+      },
+      {
+       "content": "【譯名對照,請照用】\nぺこら → 佩克拉\n配信 → 直播\n\n【前文(僅供參考,不要翻譯)】\nスパチャありがとうございます、とても嬉しいです。\n→ 譯<スパチャありがとうございます、とても嬉しいです。>\n\n【請翻譯這一句】\nぺこらの配信が始まりました。",
+       "role": "user"
+      }
+     ],
+     "model": "gpt-x",
+     "temperature": 0.3
+    },
+    "headers": {
+     "authorization": "Bearer k-openai",
+     "content-type": "application/json"
+    },
+    "url": "https://api.openai.com/v1/chat/completions"
+   },
+   {
+    "body": {
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+       "role": "system"
+      },
+      {
+       "content": "【前文(僅供參考,不要翻譯)】\nぺこらの配信が始まりました。\n→ 譯<ぺこらの配信が始まりました。>\n\n【請翻譯這一句】\n今日は新しいゲームを遊びます。",
+       "role": "user"
+      }
+     ],
+     "model": "gpt-x",
+     "temperature": 0.3
+    },
+    "headers": {
+     "authorization": "Bearer k-openai",
+     "content-type": "application/json"
+    },
+    "url": "https://api.openai.com/v1/chat/completions"
+   },
+   {
+    "body": {
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+       "role": "system"
+      },
+      {
+       "content": "【譯名對照,請照用】\nスパチャ → SC\n\n【前文(僅供參考,不要翻譯)】\nスパチャありがとうございます、とても嬉しいです。\n→ 譯<スパチャありがとうございます、とても嬉しいです。>\nぺこらの配信が始まりました。\n→ 譯<ぺこらの配信が始まりました。>\n今日は新しいゲームを遊びます。\n→ 譯<今日は新しいゲームを遊びます。>\n\n【請翻譯這一句】\nスパチャありがとうございます、とても嬉しいです。",
+       "role": "user"
+      }
+     ],
+     "model": "gpt-x",
+     "temperature": 0.3
+    },
+    "headers": {
+     "authorization": "Bearer k-openai",
+     "content-type": "application/json"
+    },
+    "url": "https://api.openai.com/v1/chat/completions"
+   }
+  ],
+  "字幕結果": [
+   [
+    "譯<ぺこらの配信が始まりました。>",
+    "",
+    ""
+   ],
+   [
+    "譯<今日は新しいゲームを遊びます。>",
+    "",
+    ""
+   ],
+   [
+    "譯<スパチャありがとうございます、とても嬉しいです。>",
+    "",
+    ""
+   ]
+  ],
+  "留言": [
+   {
+    "by": "API",
+    "fb": false,
+    "fbFrom": "",
+    "tr": "譯<ぺこら可愛いね、また明日も見に来ます>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+        "role": "system"
+       },
+       {
+        "content": "【譯名對照,請照用】\nぺこら → 佩克拉\n\n【請翻譯這一句】\nぺこら可愛いね、また明日も見に来ます",
+        "role": "user"
+       }
+      ],
+      "model": "gpt-x",
+      "temperature": 0.3
+     },
+     "headers": {
+      "authorization": "Bearer k-openai",
+      "content-type": "application/json"
+     },
+     "url": "https://api.openai.com/v1/chat/completions"
+    }
+   ]
+  ],
+  "翻譯頁面": [
+   {
+    "by": "API",
+    "same": false,
+    "src": "ja",
+    "tr": "譯<二行目です。>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "你是專業翻譯。請把使用者給的文字翻譯成英文(English)。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。原文可能夾雜英文的詞,夾雜的詞照用,其他部分全部翻譯。\n目標語言:en",
+        "role": "system"
+       },
+       {
+        "content": "【請翻譯這一句】\n一行目です。\n\n二行目です。",
+        "role": "user"
+       }
+      ],
+      "model": "gpt-x",
+      "temperature": 0.3
+     },
+     "headers": {
+      "authorization": "Bearer k-openai",
+      "content-type": "application/json"
+     },
+     "url": "https://api.openai.com/v1/chat/completions"
+    }
+   ]
+  ],
+  "輸入": [
+   {
+    "by": "API",
+    "same": false,
+    "src": "zh",
+    "tr": "譯<佩克拉今天好可愛,謝謝直播>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "你是專業翻譯。請把使用者給的文字翻譯成日文(Japanese)。這是使用者要在網頁上送出的訊息(聊天、留言),用自然口語的說法。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。\n目標語言:ja",
+        "role": "system"
+       },
+       {
+        "content": "【譯名對照,請照用】\n佩克拉 → ぺこら\n\n【請翻譯這一句】\n佩克拉今天好可愛,謝謝直播",
+        "role": "user"
+       }
+      ],
+      "model": "gpt-x",
+      "temperature": 0.3
+     },
+     "headers": {
+      "authorization": "Bearer k-openai",
+      "content-type": "application/json"
+     },
+     "url": "https://api.openai.com/v1/chat/completions"
+    }
+   ]
+  ]
+ },
+ "deepl": {
+  "字幕": [
+   {
+    "body": {
+     "context": "スパチャありがとうございます、とても嬉しいです。",
+     "source_lang": "JA",
+     "target_lang": "ZH-HANT",
+     "text": [
+      "ぺこらの配信が始まりました。"
+     ]
+    },
+    "headers": {
+     "authorization": "DeepL-Auth-Key k-deepl:fx",
+     "content-type": "application/json"
+    },
+    "url": "https://api-free.deepl.com/v2/translate"
+   },
+   {
+    "body": {
+     "context": "ぺこらの配信が始まりました。",
+     "source_lang": "JA",
+     "target_lang": "ZH-HANT",
+     "text": [
+      "今日は新しいゲームを遊びます。"
+     ]
+    },
+    "headers": {
+     "authorization": "DeepL-Auth-Key k-deepl:fx",
+     "content-type": "application/json"
+    },
+    "url": "https://api-free.deepl.com/v2/translate"
+   },
+   {
+    "body": {
+     "context": "スパチャありがとうございます、とても嬉しいです。\nぺこらの配信が始まりました。\n今日は新しいゲームを遊びます。",
+     "source_lang": "JA",
+     "target_lang": "ZH-HANT",
+     "text": [
+      "スパチャありがとうございます、とても嬉しいです。"
+     ]
+    },
+    "headers": {
+     "authorization": "DeepL-Auth-Key k-deepl:fx",
+     "content-type": "application/json"
+    },
+    "url": "https://api-free.deepl.com/v2/translate"
+   }
+  ],
+  "字幕結果": [
+   [
+    "D譯",
+    "",
+    ""
+   ],
+   [
+    "D譯",
+    "",
+    ""
+   ],
+   [
+    "D譯",
+    "",
+    ""
+   ]
+  ],
+  "留言": [
+   {
+    "by": "DeepL",
+    "fb": false,
+    "fbFrom": "",
+    "tr": "D譯",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "source_lang": "JA",
+      "target_lang": "ZH-HANT",
+      "text": [
+       "ぺこら可愛いね、また明日も見に来ます"
+      ]
+     },
+     "headers": {
+      "authorization": "DeepL-Auth-Key k-deepl:fx",
+      "content-type": "application/json"
+     },
+     "url": "https://api-free.deepl.com/v2/translate"
+    }
+   ]
+  ],
+  "翻譯頁面": [
+   {
+    "by": "DeepL",
+    "same": false,
+    "src": "ja",
+    "tr": "D譯",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "source_lang": "JA",
+      "target_lang": "EN-US",
+      "text": [
+       "一行目です。\n\n二行目です。"
+      ]
+     },
+     "headers": {
+      "authorization": "DeepL-Auth-Key k-deepl:fx",
+      "content-type": "application/json"
+     },
+     "url": "https://api-free.deepl.com/v2/translate"
+    }
+   ]
+  ],
+  "輸入": [
+   {
+    "by": "DeepL",
+    "same": false,
+    "src": "zh",
+    "tr": "D譯",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "source_lang": "ZH",
+      "target_lang": "JA",
+      "text": [
+       "佩克拉今天好可愛,謝謝直播"
+      ]
+     },
+     "headers": {
+      "authorization": "DeepL-Auth-Key k-deepl:fx",
+      "content-type": "application/json"
+     },
+     "url": "https://api-free.deepl.com/v2/translate"
+    }
+   ]
+  ]
+ },
+ "google": {
+  "字幕": [
+   {
+    "body": null,
+    "headers": {},
+    "url": "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=ja&tl=zh-TW&q=%5BLCT0%5D%E3%81%AE%5BLCT1%5D%E3%81%8C%E5%A7%8B%E3%81%BE%E3%82%8A%E3%81%BE%E3%81%97%E3%81%9F%E3%80%82"
+   },
+   {
+    "body": null,
+    "headers": {},
+    "url": "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=ja&tl=zh-TW&q=%E4%BB%8A%E6%97%A5%E3%81%AF%E6%96%B0%E3%81%97%E3%81%84%E3%82%B2%E3%83%BC%E3%83%A0%E3%82%92%E9%81%8A%E3%81%B3%E3%81%BE%E3%81%99%E3%80%82"
+   },
+   {
+    "body": null,
+    "headers": {},
+    "url": "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=ja&tl=zh-TW&q=%5BLCT0%5D%E3%81%82%E3%82%8A%E3%81%8C%E3%81%A8%E3%81%86%E3%81%94%E3%81%96%E3%81%84%E3%81%BE%E3%81%99%E3%80%81%E3%81%A8%E3%81%A6%E3%82%82%E5%AC%89%E3%81%97%E3%81%84%E3%81%A7%E3%81%99%E3%80%82"
+   }
+  ],
+  "字幕結果": [
+   [
+    "G<佩克拉の直播が始まりました。>",
+    "",
+    ""
+   ],
+   [
+    "G<今日は新しいゲームを遊びます。>",
+    "",
+    ""
+   ],
+   [
+    "G<SCありがとうございます、とても嬉しいです。>",
+    "",
+    ""
+   ]
+  ],
+  "留言": [
+   {
+    "by": "google",
+    "fb": false,
+    "fbFrom": "",
+    "tr": "G<佩克拉可愛いね、また明日も見に来ます>",
+    "warn": ""
+   },
+   [
+    {
+     "body": null,
+     "headers": {},
+     "url": "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=ja&tl=zh-TW&q=%5BLCT0%5D%E5%8F%AF%E6%84%9B%E3%81%84%E3%81%AD%E3%80%81%E3%81%BE%E3%81%9F%E6%98%8E%E6%97%A5%E3%82%82%E8%A6%8B%E3%81%AB%E6%9D%A5%E3%81%BE%E3%81%99"
+    }
+   ]
+  ],
+  "翻譯頁面": [
+   {
+    "by": "google",
+    "same": false,
+    "src": "ja",
+    "tr": "G<一行目です。\n\n二行目です。>",
+    "warn": ""
+   },
+   [
+    {
+     "body": null,
+     "headers": {},
+     "url": "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=ja&tl=en&q=%E4%B8%80%E8%A1%8C%E7%9B%AE%E3%81%A7%E3%81%99%E3%80%82%0A%0A%E4%BA%8C%E8%A1%8C%E7%9B%AE%E3%81%A7%E3%81%99%E3%80%82"
+    }
+   ]
+  ],
+  "輸入": [
+   {
+    "by": "google",
+    "same": false,
+    "src": "ja",
+    "tr": "G<ぺこら今天好可愛,謝謝直播>",
+    "warn": ""
+   },
+   [
+    {
+     "body": null,
+     "headers": {},
+     "url": "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=auto&tl=ja&q=%5BLCT0%5D%E4%BB%8A%E5%A4%A9%E5%A5%BD%E5%8F%AF%E6%84%9B%2C%E8%AC%9D%E8%AC%9D%E7%9B%B4%E6%92%AD"
+    }
+   ]
+  ]
+ },
+ "llama-correct": {
+  "字幕": [
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n2. tr:把修正後的句子翻譯成自然口語的台灣繁體中文。\n翻譯風格補充:你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n只輸出 JSON:{\"fix\":\"…\",\"tr\":\"…\"}",
+       "role": "system"
+      },
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【譯名對照】ぺこら=佩克拉、配信=直播\n【前文】\nスパチャありがとうございます、とても嬉しいです。 → 譯<スパチャありがとうございます、とても嬉しいです。>\n【辨識結果】ぺこらの配信が始まりました。",
+       "role": "user"
+      }
+     ],
+     "model": "gemma",
+     "response_format": {
+      "schema": {
+       "properties": {
+        "fix": {
+         "type": "string"
+        },
+        "tr": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "fix",
+        "tr"
+       ],
+       "type": "object"
+      },
+      "type": "json_object"
+     },
+     "stream": false,
+     "temperature": 0.2
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n2. tr:把修正後的句子翻譯成自然口語的台灣繁體中文。\n翻譯風格補充:你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n只輸出 JSON:{\"fix\":\"…\",\"tr\":\"…\"}",
+       "role": "system"
+      },
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【前文】\nぺこらの配信が始まりました。 → 翻好了\n【辨識結果】今日は新しいゲームを遊びます。",
+       "role": "user"
+      }
+     ],
+     "model": "gemma",
+     "response_format": {
+      "schema": {
+       "properties": {
+        "fix": {
+         "type": "string"
+        },
+        "tr": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "fix",
+        "tr"
+       ],
+       "type": "object"
+      },
+      "type": "json_object"
+     },
+     "stream": false,
+     "temperature": 0.2
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n2. tr:把修正後的句子翻譯成自然口語的台灣繁體中文。\n翻譯風格補充:你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n只輸出 JSON:{\"fix\":\"…\",\"tr\":\"…\"}",
+       "role": "system"
+      },
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【譯名對照】スパチャ=SC\n【前文】\nスパチャありがとうございます、とても嬉しいです。 → 譯<スパチャありがとうございます、とても嬉しいです。>\nぺこらの配信が始まりました。 → 翻好了\n今日は新しいゲームを遊びます。 → 翻好了\n【辨識結果】スパチャありがとうございます、とても嬉しいです。",
+       "role": "user"
+      }
+     ],
+     "model": "gemma",
+     "response_format": {
+      "schema": {
+       "properties": {
+        "fix": {
+         "type": "string"
+        },
+        "tr": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "fix",
+        "tr"
+       ],
+       "type": "object"
+      },
+      "type": "json_object"
+     },
+     "stream": false,
+     "temperature": 0.2
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   }
+  ],
+  "字幕結果": [
+   [
+    "翻好了",
+    "",
+    ""
+   ],
+   [
+    "翻好了",
+    "",
+    ""
+   ],
+   [
+    "翻好了",
+    "",
+    ""
+   ]
+  ],
+  "留言": [
+   {
+    "by": "llama",
+    "fb": false,
+    "fbFrom": "",
+    "tr": "譯<ぺこら可愛いね、また明日も見に来ます>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+        "role": "system"
+       },
+       {
+        "content": "【譯名對照,請照用】\nぺこら → 佩克拉\n\n【請翻譯這一句】\nぺこら可愛いね、また明日も見に来ます",
+        "role": "user"
+       }
+      ],
+      "model": "gemma",
+      "stream": false,
+      "temperature": 0.3
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ],
+  "翻譯頁面": [
+   {
+    "by": "llama",
+    "same": false,
+    "src": "ja",
+    "tr": "譯<二行目です。>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "你是專業翻譯。請把使用者給的文字翻譯成英文(English)。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。原文可能夾雜英文的詞,夾雜的詞照用,其他部分全部翻譯。\n目標語言:en",
+        "role": "system"
+       },
+       {
+        "content": "【請翻譯這一句】\n一行目です。\n\n二行目です。",
+        "role": "user"
+       }
+      ],
+      "model": "gemma",
+      "stream": false,
+      "temperature": 0.3
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ],
+  "輸入": [
+   {
+    "by": "llama",
+    "same": false,
+    "src": "zh",
+    "tr": "譯<佩克拉今天好可愛,謝謝直播>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "你是專業翻譯。請把使用者給的文字翻譯成日文(Japanese)。這是使用者要在網頁上送出的訊息(聊天、留言),用自然口語的說法。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。\n目標語言:ja",
+        "role": "system"
+       },
+       {
+        "content": "【譯名對照,請照用】\n佩克拉 → ぺこら\n\n【請翻譯這一句】\n佩克拉今天好可愛,謝謝直播",
+        "role": "user"
+       }
+      ],
+      "model": "gemma",
+      "stream": false,
+      "temperature": 0.3
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ]
+ },
+ "llama-generic": {
+  "字幕": [
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+       "role": "system"
+      },
+      {
+       "content": "【譯名對照,請照用】\nぺこら → 佩克拉\n配信 → 直播\n\n【前文(僅供參考,不要翻譯)】\nスパチャありがとうございます、とても嬉しいです。\n→ D譯\n\n【請翻譯這一句】\nぺこらの配信が始まりました。",
+       "role": "user"
+      }
+     ],
+     "model": "gemma",
+     "stream": false,
+     "temperature": 0.3
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+       "role": "system"
+      },
+      {
+       "content": "【前文(僅供參考,不要翻譯)】\nぺこらの配信が始まりました。\n→ 譯<ぺこらの配信が始まりました。>\n\n【請翻譯這一句】\n今日は新しいゲームを遊びます。",
+       "role": "user"
+      }
+     ],
+     "model": "gemma",
+     "stream": false,
+     "temperature": 0.3
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+       "role": "system"
+      },
+      {
+       "content": "【譯名對照,請照用】\nスパチャ → SC\n\n【前文(僅供參考,不要翻譯)】\nスパチャありがとうございます、とても嬉しいです。\n→ D譯\nぺこらの配信が始まりました。\n→ 譯<ぺこらの配信が始まりました。>\n今日は新しいゲームを遊びます。\n→ 譯<今日は新しいゲームを遊びます。>\n\n【請翻譯這一句】\nスパチャありがとうございます、とても嬉しいです。",
+       "role": "user"
+      }
+     ],
+     "model": "gemma",
+     "stream": false,
+     "temperature": 0.3
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   }
+  ],
+  "字幕結果": [
+   [
+    "譯<ぺこらの配信が始まりました。>",
+    "",
+    ""
+   ],
+   [
+    "譯<今日は新しいゲームを遊びます。>",
+    "",
+    ""
+   ],
+   [
+    "譯<スパチャありがとうございます、とても嬉しいです。>",
+    "",
+    ""
+   ]
+  ],
+  "留言": [
+   {
+    "by": "llama",
+    "fb": false,
+    "fbFrom": "",
+    "tr": "譯<ぺこら可愛いね、また明日も見に来ます>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。\n目標語言:zh-TW",
+        "role": "system"
+       },
+       {
+        "content": "【譯名對照,請照用】\nぺこら → 佩克拉\n\n【請翻譯這一句】\nぺこら可愛いね、また明日も見に来ます",
+        "role": "user"
+       }
+      ],
+      "model": "gemma",
+      "stream": false,
+      "temperature": 0.3
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ],
+  "翻譯頁面": [
+   {
+    "by": "llama",
+    "same": false,
+    "src": "ja",
+    "tr": "譯<二行目です。>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "你是專業翻譯。請把使用者給的文字翻譯成英文(English)。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。原文可能夾雜英文的詞,夾雜的詞照用,其他部分全部翻譯。\n目標語言:en",
+        "role": "system"
+       },
+       {
+        "content": "【請翻譯這一句】\n一行目です。\n\n二行目です。",
+        "role": "user"
+       }
+      ],
+      "model": "gemma",
+      "stream": false,
+      "temperature": 0.3
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ],
+  "輸入": [
+   {
+    "by": "llama",
+    "same": false,
+    "src": "zh",
+    "tr": "譯<佩克拉今天好可愛,謝謝直播>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "你是專業翻譯。請把使用者給的文字翻譯成日文(Japanese)。這是使用者要在網頁上送出的訊息(聊天、留言),用自然口語的說法。保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。\n目標語言:ja",
+        "role": "system"
+       },
+       {
+        "content": "【譯名對照,請照用】\n佩克拉 → ぺこら\n\n【請翻譯這一句】\n佩克拉今天好可愛,謝謝直播",
+        "role": "user"
+       }
+      ],
+      "model": "gemma",
+      "stream": false,
+      "temperature": 0.3
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ]
+ },
+ "llama-hymt": {
+  "字幕": [
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "参考下面的翻译：\nぺこら 翻译成 佩克拉\n配信 翻译成 直播\n\nスパチャありがとうございます、とても嬉しいです。\n参考上面的信息，把下面的文本翻译成繁体中文，注意不需要翻译上文，也不要额外解释：\nぺこらの配信が始まりました。",
+       "role": "user"
+      }
+     ],
+     "model": "HY-MT1.5-7B",
+     "presence_penalty": 0,
+     "repeat_penalty": 1.05,
+     "stream": false,
+     "temperature": 0.7,
+     "top_k": 20,
+     "top_p": 0.6
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "ぺこらの配信が始まりました。\n参考上面的信息，把下面的文本翻译成繁体中文，注意不需要翻译上文，也不要额外解释：\n今日は新しいゲームを遊びます。",
+       "role": "user"
+      }
+     ],
+     "model": "HY-MT1.5-7B",
+     "presence_penalty": 0,
+     "repeat_penalty": 1.05,
+     "stream": false,
+     "temperature": 0.7,
+     "top_k": 20,
+     "top_p": 0.6
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "参考下面的翻译：\nスパチャ 翻译成 SC\n\nスパチャありがとうございます、とても嬉しいです。\nぺこらの配信が始まりました。\n今日は新しいゲームを遊びます。\n参考上面的信息，把下面的文本翻译成繁体中文，注意不需要翻译上文，也不要额外解释：\nスパチャありがとうございます、とても嬉しいです。",
+       "role": "user"
+      }
+     ],
+     "model": "HY-MT1.5-7B",
+     "presence_penalty": 0,
+     "repeat_penalty": 1.05,
+     "stream": false,
+     "temperature": 0.7,
+     "top_k": 20,
+     "top_p": 0.6
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   }
+  ],
+  "字幕結果": [
+   [
+    "譯<ぺこらの配信が始まりました。>",
+    "",
+    ""
+   ],
+   [
+    "譯<今日は新しいゲームを遊びます。>",
+    "",
+    ""
+   ],
+   [
+    "譯<スパチャありがとうございます、とても嬉しいです。>",
+    "",
+    ""
+   ]
+  ],
+  "留言": [
+   {
+    "by": "llama",
+    "fb": false,
+    "fbFrom": "",
+    "tr": "譯<ぺこら可愛いね、また明日も見に来ます>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "参考下面的翻译：\nぺこら 翻译成 佩克拉\n\n将以下文本翻译为繁体中文，注意只需要输出翻译后的结果，不要额外解释：\nぺこら可愛いね、また明日も見に来ます",
+        "role": "user"
+       }
+      ],
+      "model": "HY-MT1.5-7B",
+      "presence_penalty": 0,
+      "repeat_penalty": 1.05,
+      "stream": false,
+      "temperature": 0.7,
+      "top_k": 20,
+      "top_p": 0.6
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ],
+  "翻譯頁面": [
+   {
+    "by": "llama",
+    "same": false,
+    "src": "ja",
+    "tr": "譯<二行目です。>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "Translate the following segment into English, without additional explanation.\n\n一行目です。\n\n二行目です。",
+        "role": "user"
+       }
+      ],
+      "model": "HY-MT1.5-7B",
+      "presence_penalty": 0,
+      "repeat_penalty": 1.05,
+      "stream": false,
+      "temperature": 0.7,
+      "top_k": 20,
+      "top_p": 0.6
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ],
+  "輸入": [
+   {
+    "by": "llama",
+    "same": false,
+    "src": "zh",
+    "tr": "譯<佩克拉今天好可愛,謝謝直播>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "参考下面的翻译：\n佩克拉 翻译成 ぺこら\n\n将以下文本翻译为日语，注意只需要输出翻译后的结果，不要额外解释：\n佩克拉今天好可愛,謝謝直播",
+        "role": "user"
+       }
+      ],
+      "model": "HY-MT1.5-7B",
+      "presence_penalty": 0,
+      "repeat_penalty": 1.05,
+      "stream": false,
+      "temperature": 0.7,
+      "top_k": 20,
+      "top_p": 0.6
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ]
+ },
+ "llama-hymt3": {
+  "字幕": [
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "参考下面的翻译：\nぺこら 翻译成 佩克拉\n配信 翻译成 直播\n\n将以下文本翻译为台湾繁体中文，注意只需要输出翻译后的结果，不要额外解释。这是直播字幕，句子可能只说到一半，照原样翻译即可，别漏掉否定词和数字：\n\nぺこらの配信が始まりました。",
+       "role": "user"
+      }
+     ],
+     "model": "Hy-MT3-1.8B",
+     "presence_penalty": 0,
+     "repeat_penalty": 1.05,
+     "stream": false,
+     "temperature": 0.7,
+     "top_k": 20,
+     "top_p": 0.6
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "将以下文本翻译为台湾繁体中文，注意只需要输出翻译后的结果，不要额外解释。这是直播字幕，句子可能只说到一半，照原样翻译即可，别漏掉否定词和数字：\n\n今日は新しいゲームを遊びます。",
+       "role": "user"
+      }
+     ],
+     "model": "Hy-MT3-1.8B",
+     "presence_penalty": 0,
+     "repeat_penalty": 1.05,
+     "stream": false,
+     "temperature": 0.7,
+     "top_k": 20,
+     "top_p": 0.6
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "参考下面的翻译：\nスパチャ 翻译成 SC\n\n将以下文本翻译为台湾繁体中文，注意只需要输出翻译后的结果，不要额外解释。这是直播字幕，句子可能只说到一半，照原样翻译即可，别漏掉否定词和数字：\n\nスパチャありがとうございます、とても嬉しいです。",
+       "role": "user"
+      }
+     ],
+     "model": "Hy-MT3-1.8B",
+     "presence_penalty": 0,
+     "repeat_penalty": 1.05,
+     "stream": false,
+     "temperature": 0.7,
+     "top_k": 20,
+     "top_p": 0.6
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   }
+  ],
+  "字幕結果": [
+   [
+    "譯<ぺこらの配信が始まりました。>",
+    "",
+    ""
+   ],
+   [
+    "譯<今日は新しいゲームを遊びます。>",
+    "",
+    ""
+   ],
+   [
+    "譯<スパチャありがとうございます、とても嬉しいです。>",
+    "",
+    ""
+   ]
+  ],
+  "留言": [
+   {
+    "by": "llama",
+    "fb": false,
+    "fbFrom": "",
+    "tr": "譯<ぺこら可愛いね、また明日も見に来ます>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "参考下面的翻译：\nぺこら 翻译成 佩克拉\n\n将以下文本翻译为台湾繁体中文，注意只需要输出翻译后的结果，不要额外解释。这是直播字幕，句子可能只说到一半，照原样翻译即可，别漏掉否定词和数字：\n\nぺこら可愛いね、また明日も見に来ます",
+        "role": "user"
+       }
+      ],
+      "model": "Hy-MT3-1.8B",
+      "presence_penalty": 0,
+      "repeat_penalty": 1.05,
+      "stream": false,
+      "temperature": 0.7,
+      "top_k": 20,
+      "top_p": 0.6
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ],
+  "翻譯頁面": [
+   {
+    "by": "llama",
+    "same": false,
+    "src": "ja",
+    "tr": "譯<一行目です。>\n\n譯<二行目です。>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "Translate the following segment into English, without additional explanation:\n\n一行目です。",
+        "role": "user"
+       }
+      ],
+      "model": "Hy-MT3-1.8B",
+      "presence_penalty": 0,
+      "repeat_penalty": 1.05,
+      "stream": false,
+      "temperature": 0.7,
+      "top_k": 20,
+      "top_p": 0.6
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    },
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "Translate the following segment into English, without additional explanation:\n\n二行目です。",
+        "role": "user"
+       }
+      ],
+      "model": "Hy-MT3-1.8B",
+      "presence_penalty": 0,
+      "repeat_penalty": 1.05,
+      "stream": false,
+      "temperature": 0.7,
+      "top_k": 20,
+      "top_p": 0.6
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ],
+  "輸入": [
+   {
+    "by": "llama",
+    "same": false,
+    "src": "zh",
+    "tr": "譯<佩克拉今天好可愛,謝謝直播>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "参考下面的翻译：\n佩克拉 翻译成 ぺこら\n\n将以下文本翻译为日语，注意只需要输出翻译后的结果，不要额外解释：\n\n佩克拉今天好可愛,謝謝直播",
+        "role": "user"
+       }
+      ],
+      "model": "Hy-MT3-1.8B",
+      "presence_penalty": 0,
+      "repeat_penalty": 1.05,
+      "stream": false,
+      "temperature": 0.7,
+      "top_k": 20,
+      "top_p": 0.6
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ]
+ },
+ "llama-plamo": {
+  "字幕": [
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "glossary": [
+       {
+        "source": "ぺこら",
+        "target": "佩克拉"
+       },
+       {
+        "source": "配信",
+        "target": "直播"
+       }
+      ],
+      "source_lang": "ja",
+      "target_lang": "zh-hant"
+     },
+     "frequency_penalty": 0,
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "スパチャありがとうございます、とても嬉しいです。",
+       "role": "user"
+      },
+      {
+       "content": "翻好了",
+       "role": "assistant"
+      },
+      {
+       "content": "ぺこらの配信が始まりました。",
+       "role": "user"
+      }
+     ],
+     "model": "plamo-3-translate",
+     "presence_penalty": 0,
+     "stop": [
+      "<|plamo:tag|>",
+      "<|plamo:bos|>"
+     ],
+     "stream": false,
+     "temperature": 0
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "source_lang": "ja",
+      "target_lang": "zh-hant"
+     },
+     "frequency_penalty": 0,
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "ぺこらの配信が始まりました。",
+       "role": "user"
+      },
+      {
+       "content": "譯<ぺこらの配信が始まりました。>",
+       "role": "assistant"
+      },
+      {
+       "content": "今日は新しいゲームを遊びます。",
+       "role": "user"
+      }
+     ],
+     "model": "plamo-3-translate",
+     "presence_penalty": 0,
+     "stop": [
+      "<|plamo:tag|>",
+      "<|plamo:bos|>"
+     ],
+     "stream": false,
+     "temperature": 0
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "glossary": [
+       {
+        "source": "スパチャ",
+        "target": "SC"
+       }
+      ],
+      "source_lang": "ja",
+      "target_lang": "zh-hant"
+     },
+     "frequency_penalty": 0,
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "スパチャありがとうございます、とても嬉しいです。",
+       "role": "user"
+      },
+      {
+       "content": "翻好了",
+       "role": "assistant"
+      },
+      {
+       "content": "ぺこらの配信が始まりました。",
+       "role": "user"
+      },
+      {
+       "content": "譯<ぺこらの配信が始まりました。>",
+       "role": "assistant"
+      },
+      {
+       "content": "今日は新しいゲームを遊びます。",
+       "role": "user"
+      },
+      {
+       "content": "譯<今日は新しいゲームを遊びます。>",
+       "role": "assistant"
+      },
+      {
+       "content": "スパチャありがとうございます、とても嬉しいです。",
+       "role": "user"
+      }
+     ],
+     "model": "plamo-3-translate",
+     "presence_penalty": 0,
+     "stop": [
+      "<|plamo:tag|>",
+      "<|plamo:bos|>"
+     ],
+     "stream": false,
+     "temperature": 0
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   }
+  ],
+  "字幕結果": [
+   [
+    "譯<ぺこらの配信が始まりました。>",
+    "",
+    ""
+   ],
+   [
+    "譯<今日は新しいゲームを遊びます。>",
+    "",
+    ""
+   ],
+   [
+    "譯<スパチャありがとうございます、とても嬉しいです。>",
+    "",
+    ""
+   ]
+  ],
+  "留言": [
+   {
+    "by": "llama",
+    "fb": false,
+    "fbFrom": "",
+    "tr": "譯<ぺこら可愛いね、また明日も見に来ます>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "glossary": [
+        {
+         "source": "ぺこら",
+         "target": "佩克拉"
+        }
+       ],
+       "source_lang": "ja",
+       "target_lang": "zh-hant"
+      },
+      "frequency_penalty": 0,
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "ぺこら可愛いね、また明日も見に来ます",
+        "role": "user"
+       }
+      ],
+      "model": "plamo-3-translate",
+      "presence_penalty": 0,
+      "stop": [
+       "<|plamo:tag|>",
+       "<|plamo:bos|>"
+      ],
+      "stream": false,
+      "temperature": 0
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ],
+  "翻譯頁面": [
+   {
+    "by": "llama",
+    "same": false,
+    "src": "ja",
+    "tr": "譯<二行目です。>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "source_lang": "ja",
+       "target_lang": "en"
+      },
+      "frequency_penalty": 0,
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "一行目です。\n\n二行目です。",
+        "role": "user"
+       }
+      ],
+      "model": "plamo-3-translate",
+      "presence_penalty": 0,
+      "stop": [
+       "<|plamo:tag|>",
+       "<|plamo:bos|>"
+      ],
+      "stream": false,
+      "temperature": 0
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ],
+  "輸入": [
+   {
+    "by": "llama",
+    "same": false,
+    "src": "zh",
+    "tr": "譯<佩克拉今天好可愛,謝謝直播>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "form": "plain",
+       "glossary": [
+        {
+         "source": "佩克拉",
+         "target": "ぺこら"
+        }
+       ],
+       "source_lang": "zh-hant",
+       "target_lang": "ja"
+      },
+      "frequency_penalty": 0,
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "佩克拉今天好可愛,謝謝直播",
+        "role": "user"
+       }
+      ],
+      "model": "plamo-3-translate",
+      "presence_penalty": 0,
+      "stop": [
+       "<|plamo:tag|>",
+       "<|plamo:bos|>"
+      ],
+      "stream": false,
+      "temperature": 0
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ]
+ },
+ "llama-sakura": {
+  "字幕": [
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，并联系上下文正确使用人称代词，注意不要混淆使役态和被动态的主语和宾语，不要擅自添加原文中没有的特殊符号，也不要擅自增加或减少换行。",
+       "role": "system"
+      },
+      {
+       "content": "历史翻译：譯<スパチャありがとうございます、とても嬉しいです。>\n参考以下术语表（可为空，格式为src->dst #备注）：\nぺこら->佩克拉 #兔子\n配信->直播\n根据以上术语表的对应关系和备注，结合历史剧情和上下文，将下面的文本从日文翻译成简体中文：\nぺこらの配信が始まりました。",
+       "role": "user"
+      }
+     ],
+     "model": "sakura-7b",
+     "stream": false,
+     "temperature": 0.3,
+     "top_p": 0.8
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，并联系上下文正确使用人称代词，注意不要混淆使役态和被动态的主语和宾语，不要擅自添加原文中没有的特殊符号，也不要擅自增加或减少换行。",
+       "role": "system"
+      },
+      {
+       "content": "历史翻译：繁譯<ぺこらの配信が始まりました。>\n参考以下术语表（可为空，格式为src->dst #备注）：\n\n根据以上术语表的对应关系和备注，结合历史剧情和上下文，将下面的文本从日文翻译成简体中文：\n今日は新しいゲームを遊びます。",
+       "role": "user"
+      }
+     ],
+     "model": "sakura-7b",
+     "stream": false,
+     "temperature": 0.3,
+     "top_p": 0.8
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，并联系上下文正确使用人称代词，注意不要混淆使役态和被动态的主语和宾语，不要擅自添加原文中没有的特殊符号，也不要擅自增加或减少换行。",
+       "role": "system"
+      },
+      {
+       "content": "历史翻译：譯<スパチャありがとうございます、とても嬉しいです。>\n繁譯<ぺこらの配信が始まりました。>\n繁譯<今日は新しいゲームを遊びます。>\n参考以下术语表（可为空，格式为src->dst #备注）：\nスパチャ->SC\n根据以上术语表的对应关系和备注，结合历史剧情和上下文，将下面的文本从日文翻译成简体中文：\nスパチャありがとうございます、とても嬉しいです。",
+       "role": "user"
+      }
+     ],
+     "model": "sakura-7b",
+     "stream": false,
+     "temperature": 0.3,
+     "top_p": 0.8
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   }
+  ],
+  "字幕結果": [
+   [
+    "繁譯<ぺこらの配信が始まりました。>",
+    "",
+    ""
+   ],
+   [
+    "繁譯<今日は新しいゲームを遊びます。>",
+    "",
+    ""
+   ],
+   [
+    "繁譯<スパチャありがとうございます、とても嬉しいです。>",
+    "",
+    ""
+   ]
+  ],
+  "留言": [
+   {
+    "by": "llama",
+    "fb": false,
+    "fbFrom": "",
+    "tr": "繁譯<ぺこら可愛いね、また明日も見に来ます>",
+    "warn": ""
+   },
+   [
+    {
+     "body": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "max_tokens": 300,
+      "messages": [
+       {
+        "content": "你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，并联系上下文正确使用人称代词，注意不要混淆使役态和被动态的主语和宾语，不要擅自添加原文中没有的特殊符号，也不要擅自增加或减少换行。",
+        "role": "system"
+       },
+       {
+        "content": "参考以下术语表（可为空，格式为src->dst #备注）：\nぺこら->佩克拉 #兔子\n根据以上术语表的对应关系和备注，结合历史剧情和上下文，将下面的文本从日文翻译成简体中文：\nぺこら可愛いね、また明日も見に来ます",
+        "role": "user"
+       }
+      ],
+      "model": "sakura-7b",
+      "stream": false,
+      "temperature": 0.3,
+      "top_p": 0.8
+     },
+     "headers": {
+      "content-type": "application/json"
+     },
+     "url": "http://127.0.0.1:8080/v1/chat/completions"
+    }
+   ]
+  ],
+  "翻譯頁面": [
+   {
+    "err": "本機 llama:Sakura 只能日文翻中文"
+   },
+   []
+  ],
+  "輸入": [
+   {
+    "err": "本機 llama:Sakura 只支援日文原文"
+   },
+   []
+  ]
+ },
+ "只有校正": {
+  "結果": [
+   {
+    "err": "",
+    "fix": "今日は配信を始めます",
+    "note": "",
+    "tr": "譯<今日は配信を始めます>",
+    "type": "entry-update"
+   },
+   {
+    "err": "",
+    "fix": "",
+    "note": "",
+    "tr": "譯<始めます。>",
+    "type": "entry-update"
+   }
+  ],
+  "請求": [
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的校對員。輸入是語音辨識的結果,可能有同音字、錯誤漢字、人名寫錯等錯誤。\n只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容、不要翻譯;沒把握就保持原樣。\n句子讀起來不合理、很可能聽錯但不知道怎麼改時,unsure 設為 true。\n只輸出 JSON:{\"fix\":\"修正後的句子\",\"unsure\":false}",
+       "role": "system"
+      },
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【前文】\nスパチャありがとうございます、とても嬉しいです。\n今日は配信を、始めます。\n今日は配信を始めます。\n【辨識結果】今日は配信を、",
+       "role": "user"
+      }
+     ],
+     "model": "gemma",
+     "response_format": {
+      "schema": {
+       "properties": {
+        "fix": {
+         "type": "string"
+        },
+        "unsure": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "fix",
+        "unsure"
+       ],
+       "type": "object"
+      },
+      "type": "json_object"
+     },
+     "stream": false,
+     "temperature": 0.1
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "glossary": [
+       {
+        "source": "配信",
+        "target": "直播"
+       }
+      ],
+      "source_lang": "ja",
+      "target_lang": "zh-hant"
+     },
+     "frequency_penalty": 0,
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "今日は配信を始めます。",
+       "role": "user"
+      },
+      {
+       "content": "譯<今日は配信を始めます。>",
+       "role": "assistant"
+      },
+      {
+       "content": "今日は配信を始めます",
+       "role": "user"
+      }
+     ],
+     "model": "plamo-3-translate",
+     "presence_penalty": 0,
+     "stop": [
+      "<|plamo:tag|>",
+      "<|plamo:bos|>"
+     ],
+     "stream": false,
+     "temperature": 0
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的校對員。輸入是語音辨識的結果,可能有同音字、錯誤漢字、人名寫錯等錯誤。\n只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容、不要翻譯;沒把握就保持原樣。\n句子讀起來不合理、很可能聽錯但不知道怎麼改時,unsure 設為 true。\n只輸出 JSON:{\"fix\":\"修正後的句子\",\"unsure\":false}",
+       "role": "system"
+      },
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【前文】\n今日は配信を、始めます。\n今日は配信を始めます。\n今日は配信を始めます\n【辨識結果】始めます。",
+       "role": "user"
+      }
+     ],
+     "model": "gemma",
+     "response_format": {
+      "schema": {
+       "properties": {
+        "fix": {
+         "type": "string"
+        },
+        "unsure": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "fix",
+        "unsure"
+       ],
+       "type": "object"
+      },
+      "type": "json_object"
+     },
+     "stream": false,
+     "temperature": 0.1
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "source_lang": "ja",
+      "target_lang": "zh-hant"
+     },
+     "frequency_penalty": 0,
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "始めます。",
+       "role": "user"
+      }
+     ],
+     "model": "plamo-3-translate",
+     "presence_penalty": 0,
+     "stop": [
+      "<|plamo:tag|>",
+      "<|plamo:bos|>"
+     ],
+     "stream": false,
+     "temperature": 0
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   }
+  ]
+ },
+ "名詞搜尋-api": [
+  {
+   "ok": true,
+   "text": "譯<U>"
+  },
+  [
+   {
+    "body": {
+     "max_tokens": 500,
+     "messages": [
+      {
+       "content": "S",
+       "role": "system"
+      },
+      {
+       "content": "U",
+       "role": "user"
+      }
+     ],
+     "model": "gpt-x",
+     "response_format": {
+      "type": "json_object"
+     },
+     "temperature": 0.2
+    },
+    "headers": {
+     "authorization": "Bearer k-openai",
+     "content-type": "application/json"
+    },
+    "url": "https://api.openai.com/v1/chat/completions"
+   }
+  ]
+ ],
+ "名詞搜尋-llama": [
+  {
+   "ok": true,
+   "text": "{\"items\":[]}"
+  },
+  [
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 500,
+     "messages": [
+      {
+       "content": "S",
+       "role": "system"
+      },
+      {
+       "content": "U",
+       "role": "user"
+      }
+     ],
+     "model": "plamo-3-translate",
+     "response_format": {
+      "schema": {
+       "properties": {
+        "items": {
+         "type": "array"
+        }
+       },
+       "type": "object"
+      },
+      "type": "json_object"
+     },
+     "stream": false,
+     "temperature": 0.2
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   }
+  ]
+ ],
+ "聽音": {
+  "結果": [
+   {
+    "err": "",
+    "fix": "今日は配信を始めます",
+    "note": "聽音重新辨識(AI 判斷可能聽錯):結果相同",
+    "tr": "譯<今日は配信を始めます>",
+    "type": "entry-update"
+   },
+   {
+    "err": "",
+    "fix": "今日は配信を始めます",
+    "note": "聽音重新辨識(AI 判斷可能聽錯),原本:始めます。",
+    "tr": "譯<今日は配信を始めます>",
+    "type": "entry-update"
+   }
+  ],
+  "請求": [
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的校對員。輸入是語音辨識的結果,可能有同音字、錯誤漢字、人名寫錯等錯誤。\n只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容、不要翻譯;沒把握就保持原樣。\n句子讀起來不合理、很可能聽錯但不知道怎麼改時,unsure 設為 true。\n只輸出 JSON:{\"fix\":\"修正後的句子\",\"unsure\":false}",
+       "role": "system"
+      },
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【前文】\n始めます。\n今日は配信を始めます\n始めます。\n【辨識結果】今日は配信を、",
+       "role": "user"
+      }
+     ],
+     "model": "gemma",
+     "response_format": {
+      "schema": {
+       "properties": {
+        "fix": {
+         "type": "string"
+        },
+        "unsure": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "fix",
+        "unsure"
+       ],
+       "type": "object"
+      },
+      "type": "json_object"
+     },
+     "stream": false,
+     "temperature": 0.1
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你會聽到直播中的一段日文語音(可能有背景音樂、多人說話)。請逐字寫下實際聽到的內容,保持原語言,不要翻譯、不要摘要、不要加說明。下面附的語音辨識結果可能有錯,只能當參考;聽不清楚的地方照辨識結果寫。\n只輸出 JSON:{\"text\":\"聽到的內容\"}",
+       "role": "system"
+      },
+      {
+       "content": [
+        {
+         "input_audio": {
+          "data": "V0FW",
+          "format": "wav"
+         },
+         "type": "input_audio"
+        },
+        {
+         "text": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【語音辨識結果(可能有錯)】今日は配信を始めます",
+         "type": "text"
+        }
+       ],
+       "role": "user"
+      }
+     ],
+     "model": "gemma-audio",
+     "response_format": {
+      "schema": {
+       "properties": {
+        "text": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "text"
+       ],
+       "type": "object"
+      },
+      "type": "json_object"
+     },
+     "stream": false,
+     "temperature": 0
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "glossary": [
+       {
+        "source": "配信",
+        "target": "直播"
+       }
+      ],
+      "source_lang": "ja",
+      "target_lang": "zh-hant"
+     },
+     "frequency_penalty": 0,
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "始めます。",
+       "role": "user"
+      },
+      {
+       "content": "譯<始めます。>",
+       "role": "assistant"
+      },
+      {
+       "content": "今日は配信を始めます",
+       "role": "user"
+      }
+     ],
+     "model": "plamo-3-translate",
+     "presence_penalty": 0,
+     "stop": [
+      "<|plamo:tag|>",
+      "<|plamo:bos|>"
+     ],
+     "stream": false,
+     "temperature": 0
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的校對員。輸入是語音辨識的結果,可能有同音字、錯誤漢字、人名寫錯等錯誤。\n只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容、不要翻譯;沒把握就保持原樣。\n句子讀起來不合理、很可能聽錯但不知道怎麼改時,unsure 設為 true。\n只輸出 JSON:{\"fix\":\"修正後的句子\",\"unsure\":false}",
+       "role": "system"
+      },
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【前文】\n今日は配信を始めます\n始めます。\n今日は配信を始めます\n【辨識結果】始めます。",
+       "role": "user"
+      }
+     ],
+     "model": "gemma",
+     "response_format": {
+      "schema": {
+       "properties": {
+        "fix": {
+         "type": "string"
+        },
+        "unsure": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "fix",
+        "unsure"
+       ],
+       "type": "object"
+      },
+      "type": "json_object"
+     },
+     "stream": false,
+     "temperature": 0.1
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     },
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你會聽到直播中的一段日文語音(可能有背景音樂、多人說話)。請逐字寫下實際聽到的內容,保持原語言,不要翻譯、不要摘要、不要加說明。下面附的語音辨識結果可能有錯,只能當參考;聽不清楚的地方照辨識結果寫。\n只輸出 JSON:{\"text\":\"聽到的內容\"}",
+       "role": "system"
+      },
+      {
+       "content": [
+        {
+         "input_audio": {
+          "data": "V0FW",
+          "format": "wav"
+         },
+         "type": "input_audio"
+        },
+        {
+         "text": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【語音辨識結果(可能有錯)】始めます。",
+         "type": "text"
+        }
+       ],
+       "role": "user"
+      }
+     ],
+     "model": "gemma-audio",
+     "response_format": {
+      "schema": {
+       "properties": {
+        "text": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "text"
+       ],
+       "type": "object"
+      },
+      "type": "json_object"
+     },
+     "stream": false,
+     "temperature": 0
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   }
+  ]
+ },
+ "規則斷句": {
+  "結果": [
+   {
+    "text": "今日は配信を、始めます。",
+    "type": "entry-merge"
+   },
+   {
+    "err": "",
+    "fix": "",
+    "note": "",
+    "tr": "譯<今日は配信を、始めます。>",
+    "type": "entry-update"
+   }
+  ],
+  "請求": [
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "glossary": [
+       {
+        "source": "配信",
+        "target": "直播"
+       }
+      ],
+      "source_lang": "ja",
+      "target_lang": "zh-hant"
+     },
+     "frequency_penalty": 0,
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "スパチャありがとうございます、とても嬉しいです。",
+       "role": "user"
+      },
+      {
+       "content": "翻好了",
+       "role": "assistant"
+      },
+      {
+       "content": "今日は配信を、始めます。",
+       "role": "user"
+      }
+     ],
+     "model": "plamo-3-translate",
+     "presence_penalty": 0,
+     "stop": [
+      "<|plamo:tag|>",
+      "<|plamo:bos|>"
+     ],
+     "stream": false,
+     "temperature": 0
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   }
+  ]
+ },
+ "雲端校正": {
+  "結果": [
+   {
+    "err": "",
+    "fix": "今日は配信を始めます",
+    "note": "",
+    "tr": "譯<今日は配信を始めます>",
+    "type": "entry-update"
+   },
+   {
+    "err": "",
+    "fix": "",
+    "note": "",
+    "tr": "譯<始めます。>",
+    "type": "entry-update"
+   }
+  ],
+  "請求": [
+   {
+    "body": {
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的校對員。輸入是語音辨識的結果,可能有同音字、錯誤漢字、人名寫錯等錯誤。\n只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容、不要翻譯;沒把握就保持原樣。\n句子讀起來不合理、很可能聽錯但不知道怎麼改時,unsure 設為 true。\n只輸出 JSON:{\"fix\":\"修正後的句子\",\"unsure\":false}",
+       "role": "system"
+      },
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【前文】\n今日は配信を始めます。\n今日は配信を始めます\n始めます。\n【辨識結果】今日は配信を、",
+       "role": "user"
+      }
+     ],
+     "model": "gemma",
+     "response_format": {
+      "type": "json_object"
+     },
+     "temperature": 0.1
+    },
+    "headers": {
+     "authorization": "Bearer k-openai",
+     "content-type": "application/json"
+    },
+    "url": "https://api.openai.com/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "glossary": [
+       {
+        "source": "配信",
+        "target": "直播"
+       }
+      ],
+      "source_lang": "ja",
+      "target_lang": "zh-hant"
+     },
+     "frequency_penalty": 0,
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "始めます。",
+       "role": "user"
+      },
+      {
+       "content": "譯<始めます。>",
+       "role": "assistant"
+      },
+      {
+       "content": "今日は配信を始めます",
+       "role": "user"
+      }
+     ],
+     "model": "plamo-3-translate",
+     "presence_penalty": 0,
+     "stop": [
+      "<|plamo:tag|>",
+      "<|plamo:bos|>"
+     ],
+     "stream": false,
+     "temperature": 0
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   },
+   {
+    "body": {
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "你是直播即時字幕的校對員。輸入是語音辨識的結果,可能有同音字、錯誤漢字、人名寫錯等錯誤。\n只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容、不要翻譯;沒把握就保持原樣。\n句子讀起來不合理、很可能聽錯但不知道怎麼改時,unsure 設為 true。\n只輸出 JSON:{\"fix\":\"修正後的句子\",\"unsure\":false}",
+       "role": "system"
+      },
+      {
+       "content": "【已知專有名詞】宝鐘マリン、ぺこら、スパチャ\n【前文】\n今日は配信を始めます\n始めます。\n今日は配信を始めます\n【辨識結果】始めます。",
+       "role": "user"
+      }
+     ],
+     "model": "gemma",
+     "response_format": {
+      "type": "json_object"
+     },
+     "temperature": 0.1
+    },
+    "headers": {
+     "authorization": "Bearer k-openai",
+     "content-type": "application/json"
+    },
+    "url": "https://api.openai.com/v1/chat/completions"
+   },
+   {
+    "body": {
+     "chat_template_kwargs": {
+      "source_lang": "ja",
+      "target_lang": "zh-hant"
+     },
+     "frequency_penalty": 0,
+     "max_tokens": 300,
+     "messages": [
+      {
+       "content": "始めます。",
+       "role": "user"
+      }
+     ],
+     "model": "plamo-3-translate",
+     "presence_penalty": 0,
+     "stop": [
+      "<|plamo:tag|>",
+      "<|plamo:bos|>"
+     ],
+     "stream": false,
+     "temperature": 0
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "url": "http://127.0.0.1:8080/v1/chat/completions"
+   }
+  ]
+ }
+}

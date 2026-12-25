@@ -1,9 +1,10 @@
-// 聊天室 / 影片留言翻譯(YouTube、TwitCasting、Twitch)
+// 聊天室 / 影片留言 / 貼文翻譯(YouTube、TwitCasting、Twitch、X、Threads、Bluesky)
 // 聊天室類(依「聊天室」設定):自動模式整則翻譯,按鈕模式點「譯」才翻
 //   YouTube 直播聊天室(live_chat、live_chat_replay 框架)、TwitCasting 播放頁旁的留言列表(直播與存檔)、
 //   Twitch 直播聊天室與影片回放留言
 // 留言區類(依「影片留言翻譯按鈕」設定):每則留言下方加「譯」按鈕
 //   YouTube 影片留言區與社群貼文、TwitCasting「全部留言」頁(/moviecomment/)
+// 貼文類(依「貼文翻譯按鈕」設定,v1.30.0):X、Threads、Bluesky 每則貼文下方加「譯」按鈕
 // 原文節點完全不動(貼圖、表情、emoji 照常顯示),譯文另起一行插在原文下方
 (() => {
   if (window.__lcChatTr) return;
@@ -92,11 +93,40 @@
         return false;
       }
     };
+    // 貼文類:post = 貼文(已是目標語言的不放按鈕、字型照原文、點按鈕不會開啟貼文)
+    if (/(^|\.)(x|twitter)\.com$/.test(h)) return {
+      kind: 'comment', post: true,
+      // 新版(2026)沒有 data-testid,貼文內文是 article 裡保留換行的 div;舊版是 tweetText
+      sel: '[data-testid="tweetText"], article div[dir="auto"][class*="whitespace-pre-wrap"]',
+      ok: el => !el.isContentEditable,
+      anchor: el => el
+    };
+    if (/(^|\.)threads\.(com|net)$/.test(h)) return {
+      kind: 'comment', post: true,
+      sel: '[data-pressable-container] span[dir="auto"]',
+      // 帳號、時間、按鈕上的字、「作者」標示也是 span[dir=auto]:內文的第一個子元素一定是 span
+      ok: el => !el.closest('a, button, [role="button"], [contenteditable="true"]') && !el.querySelector('time') && !!el.firstElementChild && el.firstElementChild.tagName === 'SPAN',
+      anchor: el => el
+    };
+    if (/(^|\.)bsky\.app$/.test(h)) return {
+      kind: 'comment', post: true,
+      sel: '[data-testid="postText"], [data-testid^="postThreadItem"] div[data-word-wrap][dir="auto"]',
+      ok: () => true,
+      anchor: el => el
+    };
     return null;
   }
   const CFG = siteConfig();
   if (!CFG) return;
   const IS_CHAT = CFG.kind === 'chat';
+  const ONKEY = CFG.post ? 'postTr' : 'commentTr';   // 留言區類 / 貼文類的開關
+  // 貼文:只有網址、@帳號、#標籤、符號,或看得出已是目標語言(漢字沒有假名 → 中文、假名 → 日文、諺文 → 韓文)的不放按鈕
+  function needless(ct) {
+    const t = partsOf(ct).filter(p => typeof p === 'string').join('').replace(/https?:\/\/\S+|[@#][\p{L}\p{N}_.]+/gu, '');
+    if (!/\p{L}/u.test(t)) return true;
+    const l = /[\u3040-\u30ff]/.test(t) ? 'ja' : /[\uac00-\ud7af]/.test(t) ? 'ko' : /[\u3400-\u9fff]/.test(t) ? 'zh' : '';
+    return !!l && l === set.targetLang.split('-')[0] && !lcMixed(t, l);
+  }
   let set = null;
   let tabOn = false;   // 聊天室類:這個分頁有沒有開啟翻譯(每個分頁各自開關,預設關閉)
 
@@ -105,6 +135,7 @@
     for (const n of node.childNodes) {
       if (n.nodeType === 3) out.push(n.textContent);
       else if (n.nodeType !== 1) continue;
+      else if (CFG.post && (n.tagName === 'BUTTON' || n.getAttribute('role') === 'button')) continue;   // Threads 自己的「翻譯」
       else if (n.tagName === 'IMG' || n.tagName === 'A') out.push(n);   // 貼圖與連結(網址、#標籤、@提及、時間點)保留原樣
       else if (!n.classList.contains('lc-ctr') && !n.classList.contains('lc-cbtn') && !n.classList.contains('lc-cwrap')) partsOf(n, out);
       else out.push(' ');
@@ -158,8 +189,18 @@
   }
 
   // 背景服務被 Chrome 暫停 / 重啟時,等候中的請求會收到「message channel closed」:等 1 秒自動重試一次
-  async function ask(text, manual, fresh, prio) {
-    const send = () => chrome.runtime.sendMessage({ type: 'chatTr', kind: CFG.kind, text, manual, fresh, prio });
+  async function ask(text, manual, fresh, prio, box) {
+    // 手動翻譯遇到模型還在載入:背景會等載入完成再翻,這裡顯示原因
+    let done = false;
+    if (manual && box) (async () => {
+      for (;;) {
+        await new Promise(r => setTimeout(r, 1200));
+        if (done) return;
+        const r = await chrome.runtime.sendMessage({ type: 'qtLoading' }).catch(() => null);
+        if (!done) box.textContent = r && r.n ? '模型載入中,完成後自動翻譯…' : '翻譯中…';
+      }
+    })();
+    const send = () => chrome.runtime.sendMessage({ type: 'chatTr', kind: CFG.kind, text, manual, fresh, prio }).finally(() => { done = true; });
     try { return await send(); }
     catch (e) {
       if (!/channel closed|Receiving end does not exist|message port closed/i.test(e.message)) return { err: e.message };
@@ -253,7 +294,7 @@
       paint(box);
       CFG.box(msg, box);
       keepBottom(el);
-      const r = await ask(text, manual, fresh, prio);
+      const r = await ask(text, manual, fresh, prio, box);
       if (my !== seq || !el.__lcSrc.startsWith(text + '|')) return;   // 已經插隊重翻 / 訊息內容變了
       // 自動模式排隊太多被丟掉的舊訊息:改放「譯」按鈕,可手動補翻
       if (r && r.dropped) { box.remove(); addBtn(); return; }
@@ -306,9 +347,12 @@
     if (!CFG.ok(ct)) return;
     const { text, stk } = srcOf(partsOf(ct));
     const anchor = CFG.anchor(ct);
-    const off = !set.commentTr || !text;
+    const off = !set[ONKEY] || !text || (CFG.post && needless(ct));
     if (ct.__lcSrc === (off ? '' : text)) return;
     ct.__lcSrc = off ? '' : text;
+    // 貼文:網站重畫內文後,舊的按鈕可能留在前面
+    if (CFG.post && anchor.parentElement) for (const x of [...anchor.parentElement.children])
+      if (x.classList.contains('lc-cwrap') && (x.__ct === ct || !x.__ct || !x.__ct.isConnected)) x.remove();
     // 留言被重複使用(排序、展開)時,清掉舊的按鈕與譯文
     if (CFG.inside) anchor.querySelectorAll(':scope > .lc-cwrap').forEach(x => x.remove());
     let next = anchor.nextElementSibling;
@@ -316,12 +360,21 @@
     if (off) return;
     const wrap = document.createElement('div');
     wrap.className = 'lc-cwrap';
+    if (CFG.post) {
+      wrap.__ct = ct;
+      wrap.classList.add('lc-post');
+      const c = getComputedStyle(ct);
+      for (const k of ['fontFamily', 'fontSize', 'lineHeight', 'color']) wrap.style[k] = c[k];
+      // 整則貼文點了會開啟:按鈕與譯文上的點擊不要傳給網站(譯文裡的連結照常)
+      for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'keydown']) wrap.addEventListener(t, e => e.stopPropagation(), { passive: true });
+      wrap.addEventListener('click', e => { e.stopPropagation(); const a = e.target.closest('a'); if (!a || !wrap.contains(a)) e.preventDefault(); });
+    }
     const run = async fresh => {
       const box = document.createElement('div');
       box.className = 'lc-ctr lc-dim';
       box.textContent = '翻譯中…';
       wrap.replaceChildren(box);
-      const r = await ask(text, true, fresh);
+      const r = await ask(text, true, fresh, false, box);
       if (ct.__lcSrc === text) show(box, r, true, () => run(true), stk);
     };
     wrap.appendChild(makeBtn(() => run(false)));
@@ -390,15 +443,18 @@
   // 關閉時停止監看,避免影片頁大量 DOM 變動時白白耗資源
   let watching = false;
   async function load() {
-    set = await lcLoad();
+    const s = await chrome.runtime.sendMessage({ type: 'cfgGet' }).catch(() => null);   // 設定由背景提供(v1.31.1)
+    if (!s) return;
+    set = s;
     drawToggle();
-    const on = IS_CHAT ? set.chatTr && tabOn : set.commentTr;
+    const on = IS_CHAT ? set.chatTr && tabOn : set[ONKEY];
     if (on && !watching) { mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true }); watching = true; }
     scanAll();   // 關閉時也掃一次,清掉已插入的譯文與按鈕
     if (!on && watching) { flush(); mo.disconnect(); watching = false; }
   }
-  chrome.storage.onChanged.addListener((c, area) => {
-    if (area === 'local' && (c.chatTr || c.chatMode || c.commentTr)) load();
+  chrome.runtime.onMessage.addListener(m => {
+    const c = m.type === 'cfgChange' && m.c;
+    if (c && (c.chatTr || c.chatMode || c[ONKEY] || (CFG.post && c.targetLang))) load();
   });
   // 聊天室類先問背景這個分頁有沒有開啟
   (IS_CHAT ? chrome.runtime.sendMessage({ type: 'chatTabGet' }).then(r => { tabOn = !!(r && r.on); }).catch(() => {}) : Promise.resolve())

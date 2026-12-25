@@ -17,6 +17,7 @@ const Srv = {
         const m = JSON.parse(e.data);
         if (m.type === 'hello') {
           clearTimeout(to); this.ws = ws; this.hello = m; this.connecting = null;
+          this.keep();
           this.emit(); res(m); return;
         }
         const w = this.wait.get(m.req);
@@ -24,7 +25,7 @@ const Srv = {
       };
       ws.onclose = () => {
         clearTimeout(to);
-        if (this.ws === ws) { this.ws = null; this.emit(); }
+        if (this.ws === ws) { this.ws = null; if (!ws.quiet) this.emit(); }   // 閒置斷線不代表服務沒在執行
         for (const w of this.wait.values()) w({ type: 'error', msg: '與字幕服務的連線中斷' });
         this.wait.clear();
         if (this.connecting) { this.connecting = null; rej(new Error('無法連線字幕服務')); }
@@ -47,12 +48,20 @@ const Srv = {
   async req(msg) {
     await this.ensure();
     // 一段時間沒操作就斷線,避免設定頁開著時服務一直無法閒置關閉
-    clearTimeout(this.idleT); this.idleT = setTimeout(() => this.close(), 60000);
+    this.keep();
     const req = ++this.seq;
     return new Promise(res => {
-      this.wait.set(req, res);
+      // 服務卡住時不要一直等(v1.31.1)
+      const to = setTimeout(() => { if (this.wait.delete(req)) res({ type: 'error', ok: false, msg: '字幕服務沒有回應(30 秒)' }); }, 30000);
+      this.wait.set(req, m => { clearTimeout(to); res(m); });
       this.ws.send(JSON.stringify({ ...msg, req }));
     });
+  },
+
+  // 60 秒沒操作就斷線(只開著設定頁、沒有操作也算;v1.31.2)
+  keep() {
+    clearTimeout(this.idleT);
+    this.idleT = setTimeout(() => { if (this.ws) this.ws.quiet = true; this.close(); }, 60000);
   },
 
   close() { try { this.ws && this.ws.close(); } catch {} }

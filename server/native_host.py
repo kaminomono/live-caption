@@ -78,6 +78,70 @@ def image_name(pid):
         return ""
 
 
+def process_list():
+    # 目前所有行程 [(pid, 父行程 pid, 執行檔名小寫)];讀不到時回傳空的
+    import ctypes
+    from ctypes import wintypes
+
+    class PE32(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    k.Process32FirstW.argtypes = k.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PE32)]
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    snap = k.CreateToolhelp32Snapshot(0x00000002, 0)   # TH32CS_SNAPPROCESS
+    if not snap or snap == ctypes.c_void_p(-1).value:
+        return []
+    out, e = [], PE32()
+    e.dwSize = ctypes.sizeof(PE32)
+    try:
+        ok = k.Process32FirstW(snap, ctypes.byref(e))
+        while ok:
+            out.append((e.th32ProcessID, e.th32ParentProcessID, e.szExeFile.lower()))
+            ok = k.Process32NextW(snap, ctypes.byref(e))
+    finally:
+        k.CloseHandle(snap)
+    return out
+
+
+def orphan_pids(names):
+    # 指定執行檔裡,父行程已經結束的(沒有程式在用);查詢失敗時當作沒有,不亂關
+    try:
+        ps = process_list()
+    except Exception:
+        return []
+    alive = {pid for pid, _, _ in ps}
+    return [pid for pid, parent, name in ps if name in names and parent not in alive]
+
+
+def proc_created(pid):
+    # 行程的啟動時間(time.time() 的秒數);查不到時回傳 None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = k.OpenProcess(0x1000, False, int(pid))   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return None
+        try:
+            t = [wintypes.FILETIME() for _ in range(4)]
+            if not k.GetProcessTimes(h, *[ctypes.byref(x) for x in t]):
+                return None
+            return ((t[0].dwHighDateTime << 32) + t[0].dwLowDateTime) / 1e7 - 11644473600
+        finally:
+            k.CloseHandle(h)
+    except Exception:
+        return None
+
+
 def kill_hung(p):
     # 只結束 Python 行程(字幕服務),連同子行程 speech.exe 一起結束;其他程式佔用埠時不動它
     pid = listening_pid(p)
@@ -92,8 +156,9 @@ def kill_hung(p):
             break
         time.sleep(0.2)
     # 前一個 Haas-JA / Cohere(CrispASR)若已脫離父行程,也一併結束
-    for exe in ("speech.exe", "crispasr.exe"):
-        subprocess.run(["taskkill", "/F", "/IM", exe], capture_output=True, creationflags=0x08000000)
+    # v1.31.0:只結束父行程已經不在的;FWhisperGUI 正在用的(同一個執行檔,父行程還在)不動
+    for x in orphan_pids(("speech.exe", "crispasr.exe")):
+        subprocess.run(["taskkill", "/F", "/PID", str(x)], capture_output=True, creationflags=0x08000000)
     return dict(ok=True, pid=pid)
 
 
@@ -298,11 +363,11 @@ def log_tail(path, n=12):
 
 
 def llama_paths(msg):
-    # slot 2 = 內建啟動的「斷句 / 校正用的模型」(另一個 llama-server,連接埠 +1),記錄與輸出分開存
-    if str(msg.get("slot") or "1") == "2":
-        return os.path.join(HERE, "llama2.pid"), os.path.join(HERE, "llama2.log")
-    if str(msg.get("slot") or "1") == "3":   # 整理另外啟動的(v1.20.1,連接埠 +2)
-        return os.path.join(HERE, "llama3.pid"), os.path.join(HERE, "llama3.log")
+    # 每個 llama-server 的記錄與輸出分開存(slot 對應連接埠 +slot-1)
+    # slot 2 = 內建啟動的「斷句 / 校正用的模型」、3 = 名詞搜尋另外啟動的(v1.20.1)、4~8 = 各功能另外選的模型(v1.29.0)
+    n = str(msg.get("slot") or "1")
+    if n in ("2", "3", "4", "5", "6", "7", "8"):
+        return os.path.join(HERE, f"llama{n}.pid"), os.path.join(HERE, f"llama{n}.log")
     return LLAMA_PID, LLAMA_LOG
 
 
@@ -402,12 +467,22 @@ def llama_stop(msg):
         rec = {}
     killed = []
     pid = rec.get("pid")
-    if pid and image_name(pid) in LLAMA_IMAGES:
+    # 重開機後留下的 pid 檔,同一個編號可能已經是別的程式(v1.31.1):啟動時間要跟記錄的相符才關;
+    # 查不到啟動時間時只關 llama-server.exe,不關命令列視窗。內建啟動的一定是 llama-server.exe
+    at = float(rec.get("at") or 0)
+    def ours(x, before, after, names):
+        c = proc_created(x)
+        if c is None or not at:
+            names = ("llama-server.exe",)
+        elif not at - before <= c <= at + after:
+            return False
+        return image_name(x) in names
+    if pid and ours(pid, 120, 5, ("llama-server.exe",) if rec.get("model") else LLAMA_IMAGES):
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, creationflags=0x08000000)
         killed.append(pid)
     port_ = int(msg.get("port") or rec.get("port") or 8080)
     lp = listening_pid(port_)
-    if lp and image_name(lp) == "llama-server.exe":
+    if lp and lp not in killed and ours(lp, 120, 900, ("llama-server.exe",)):   # bat 另開的會晚一點才啟動
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(lp)], capture_output=True, creationflags=0x08000000)
         killed.append(lp)
     try:
@@ -415,6 +490,33 @@ def llama_stop(msg):
     except OSError:
         pass
     return dict(ok=True, killed=killed, text="已關閉本地 AI" if killed else "本地 AI 已經結束")
+
+
+def llama_stop_all(msg):
+    # 關閉所有由擴充功能啟動的 llama-server(keep 裡的 slot 不關;連接埠用各自 pid 檔記錄的)
+    keep = {str(x) for x in msg.get("keep") or []}
+    killed = []
+    for n in range(1, 9):
+        if str(n) in keep or not os.path.exists(llama_paths(dict(slot=n))[0]):
+            continue
+        killed += llama_stop(dict(slot=n)).get("killed") or []
+    return dict(ok=True, killed=killed, text="已關閉本地 AI" if killed else "沒有由擴充功能啟動的本地 AI 在執行")
+
+
+def gpu_info():
+    # NVIDIA 顯示卡的記憶體(MB),設定頁估算模型放不放得下;沒有 nvidia-smi 時回傳空清單
+    exe = shutil.which("nvidia-smi") or os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvidia-smi.exe")
+    out = []
+    try:
+        t = subprocess.run([exe, "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=8, creationflags=0x08000000).stdout
+        for ln in t.splitlines():
+            f = [x.strip() for x in ln.split(",")]
+            if len(f) == 3 and f[1].isdigit():
+                out.append(dict(name=f[0], total=int(f[1]), used=int(f[2]) if f[2].isdigit() else 0))
+    except Exception:
+        pass
+    return dict(ok=True, gpus=out)
 
 
 def main():
@@ -430,6 +532,10 @@ def main():
             r = llama_start(msg)
         elif cmd == "llama_stop":
             r = llama_stop(msg)
+        elif cmd == "llama_stop_all":
+            r = llama_stop_all(msg)
+        elif cmd == "gpu_info":
+            r = gpu_info()
         elif cmd == "llama_models":
             r = llama_models(msg)
         elif cmd == "llama_check":
@@ -460,11 +566,11 @@ def main():
             else:
                 subprocess.Popen(["cmd", "/c", bat], cwd=os.path.dirname(HERE), creationflags=subprocess.CREATE_NEW_CONSOLE)
                 r = dict(ok=True)
-        elif cmd in ("arch_save", "arch_load", "arch_clean", "arch_open", "arch_info", "arch_extra",
+        elif cmd in ("arch_save", "arch_put", "arch_load", "arch_clean", "arch_open", "arch_info", "arch_extra",
                      "arch_search", "arch_read", "arch_delete", "arch_open_file"):
             # 字幕存檔(v1.20.0)、搜尋 / 瀏覽(v1.21.0)
             import archive
-            r = dict(arch_save=archive.save, arch_load=archive.load, arch_clean=archive.clean,
+            r = dict(arch_save=archive.save, arch_put=archive.put, arch_load=archive.load, arch_clean=archive.clean,
                      arch_open=archive.open_folder, arch_info=archive.info, arch_extra=archive.save_extra,
                      arch_search=archive.search, arch_read=archive.read_one, arch_delete=archive.delete_session,
                      arch_open_file=archive.open_file)[cmd](msg)

@@ -31,6 +31,7 @@ function showState(s) {
         : `音量擷取中斷,自動恢復 ${Math.round(r.lost * 100)}% 失敗:${r.error}`;
     }
   }).catch(() => {});
+  qtSend();
   // 字幕狀態先顯示,分頁開關失敗也不影響
   try { showState(await chrome.runtime.sendMessage({ type: 'getState' })); }
   catch (e) { $('status').textContent = '背景服務沒有回應:' + e.message; }
@@ -130,6 +131,29 @@ $('chatTab').onclick = async () => {
   if (r && r.ok) chatTabShow(r.on);
   else $('chatTab').textContent = '切換失敗:請到 chrome://extensions 重新載入擴充功能';
 };
+// ---------- 輸入翻譯(v1.28.0):這個分頁的開關與語言 ----------
+let qtOn = false;
+function qtShow(r) {
+  qtOn = r.on; $('qtSrc').value = r.src; $('qtDst').value = r.dst;
+  $('qtTab').textContent = r.on ? '✔ 這個分頁已開啟(點一下關閉)' : '這個分頁未開啟(點一下開啟)';
+  $('qtTab').style.background = r.on ? '#1565c0' : '';
+  const s = $('qtSite');
+  s.style.display = r.host && (r.ball || r.blocked) ? '' : 'none';
+  s.textContent = r.blocked ? `${r.host} 已排除(點一下恢復)` : `${r.host} 不要出現懸浮球`;
+  s.onclick = async () => { const x = await chrome.runtime.sendMessage({ type: 'qtSite', tabId: tab.id, block: !r.blocked }).catch(() => null); if (x && x.ok) qtShow(x); };
+}
+async function qtSend(patch) {
+  const r = await chrome.runtime.sendMessage({ type: patch ? 'qtTabSet' : 'qtTabGet', tabId: tab.id, ...patch }).catch(() => null);
+  if (!r || !r.ok) { $('qtTab').disabled = true; $('qtTab').textContent = '無法使用:請重新載入擴充功能'; return; }
+  qtShow(r);
+  if (patch && patch.on && r.ready === false) $('qtTab').textContent = '✔ 已開啟,但這個頁面不能使用';
+}
+for (const [c, n] of [['auto', '自動偵測'], ...LC_LANGS]) $('qtSrc').add(new Option(n, c));
+for (const [c, n] of LC_LANGS) $('qtDst').add(new Option(n, c));
+$('qtTab').onclick = () => qtSend({ on: !qtOn });
+$('qtSrc').onchange = e => qtSend({ src: e.target.value });
+$('qtDst').onchange = e => qtSend({ dst: e.target.value });
+$('qtPage').onclick = () => chrome.runtime.sendMessage({ type: 'qtOpenPage' }).then(() => window.close());
 $('display').onchange = e => {
   const v = e.target.value;
   chrome.storage.local.set(v === 'off' ? { overlay: false } : { overlay: true, displayMode: v });

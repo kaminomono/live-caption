@@ -36,9 +36,9 @@
     }
   });
 
-  chrome.storage.local.get({ ccHideNative: true }, s => { hideNative = s.ccHideNative; });
-  chrome.storage.onChanged.addListener((c, area) => {
-    if (area === 'local' && 'ccHideNative' in c) { hideNative = c.ccHideNative.newValue; applyHide(); }
+  chrome.runtime.sendMessage({ type: 'cfgGet' }).then(s => { if (s) { hideNative = !!s.ccHideNative; applyHide(); } }).catch(() => {});
+  chrome.runtime.onMessage.addListener(m => {
+    if (m.type === 'cfgChange' && m.c.ccHideNative) { hideNative = m.c.ccHideNative.newValue; applyHide(); }
   });
 
   function applyHide() {
@@ -177,9 +177,12 @@
         id: s.id, text: s.text, start: s.start, end: s.end,
         prev: cc.segs.slice(Math.max(0, s.id - 4), s.id - 1).filter(p => p.tr).map(p => ({ src: p.fix || p.text, tr: p.tr }))
       }));
-      let r;
-      try { r = await chrome.runtime.sendMessage({ type: 'ccTranslate', lang: cc.lang, items }); }
-      catch { r = null; }
+      let r = null;
+      // 背景休眠或重新啟動時訊息會中斷:稍等再送,連續 3 次都沒回應才停止(v1.31.1)
+      for (let i = 0; i < 3 && !r && cc && cc.job === job; i++) {
+        if (i) await new Promise(x => setTimeout(x, 1000));
+        try { r = await chrome.runtime.sendMessage({ type: 'ccTranslate', lang: cc.lang, items }); } catch { r = null; }
+      }
       if (!cc || cc.job !== job) return;
       if (!r || r.stop) { stopCC(); return; }
       for (const x of r.results || []) {
