@@ -111,6 +111,7 @@
 <div id="updSkipRow" class="hint" style="display:none">已略過 v<span id="updSkipVer"></span>,有更新的版本時才會再提示 <button id="updUnskip" class="gray" style="padding:2px 8px">取消略過</button></div>
 <div id="updNotesOpt" class="hint" style="white-space:normal"></div>
 <div class="hint">更新方式:執行擴充功能資料夾裡的「更新.bat」(或按上方「執行更新」),完成後到 chrome://extensions 按 ↻ 重新載入。設定、修正字典與服務啟動器都會保留。</div>
+<div id="restoreRow" class="hint" style="display:none">升級前的設定已在 <span id="restoreAt"></span> 自動備份 <button id="restoreOld" class="gray" style="padding:2px 8px">還原升級前的設定</button> <span id="restoreMsg"></span></div>
     </div></div>
 </nav>
 <aside id="toc"></aside>
@@ -250,7 +251,7 @@ Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;�
 <div class="row"><label>啟動時載入的模型</label><select id="llamaModelFile"><option value="">(請先填模型資料夾)</option></select></div>
 <div class="hint" id="llamaScanMsg"></div>
 <div class="row"><label>斷句 / 校正用的模型</label><select id="llamaStepFile"><option value="">(跟翻譯相同)</option></select></div>
-<div class="row"><label>聲音模組(mmproj)</label><select id="llamaStepMmproj"><option value="">(不使用)</option></select></div>
+<div class="row"><label>聲音模組(mmproj)</label><select id="recheckMmproj"><option value="">(不使用)</option></select></div>
 <div class="hint">「聽音重新辨識」選本機 AI 時才需要:聽音用的模型(沒有另外選就是「斷句 / 校正用的模型」)要能聽聲音(例如 Gemma 4 E4B),這裡選它的聲音模組(檔名含 mmproj)。</div>
 <div class="hint">「斷句 / 校正用的模型」是下方斷句、校正、聽音重新辨識、名詞搜尋的預設;各功能也可以在自己的區塊另外選資料夾裡的模型。
 同一個模型共用一個 llama-server,不同的模型各開一個(連接埠從上方位址往後加,記錄在 server\llama2.log~llama8.log),同時佔顯示卡記憶體。純翻譯模型(PLaMo 3 Translate、HY-MT、Sakura)做不了斷句、校正,這裡要選通用模型(Qwen、Gemma 等)。</div>
@@ -324,8 +325,8 @@ Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;�
 </div>
 
 <div class="eng" data-eng="llama api deepl">
-<div class="row"><label>上下文句數</label><input type="number" id="llamaContext" min="0" max="10"></div>
-<div class="row"><label>失敗改用 Google</label><input type="checkbox" id="llamaFallback"></div>
+<div class="row"><label>上下文句數</label><input type="number" id="trContext" min="0" max="10"></div>
+<div class="row"><label>失敗改用 Google</label><input type="checkbox" id="trFallback"></div>
 </div>
 <div class="eng" data-eng="llama api">
 <div class="row"><label>內建直播用語</label><input type="checkbox" id="builtinGlossary"><span class="hint" style="margin:0">日→繁中時帶入內建的直播 / 遊戲用語(アーカイブ=直播存檔、切り抜き=精華剪輯…),你的術語表優先</span></div>
@@ -333,7 +334,7 @@ Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;�
 <div class="row"><label>使用翻譯術語表</label><input type="checkbox" id="useGlossary"><span class="hint" style="margin:0">把目前字典的「翻譯術語表」與熱詞帶進翻譯(在「修正字典」分頁編輯)</span></div>
 <div class="hint">術語比對時大小寫、全形半形、半形片假名視為相同,網址裡的字不比對。<b>頻道專用術語</b>:在「修正字典」→「翻譯術語表」每一列選平台、
 填頻道名稱或 @handle / 頻道 ID,那一列就只用在那個頻道,同一個原文時優先於一般術語。</div>
-<div class="row" id="promptRow"><label>系統提示詞</label><textarea id="llamaPrompt"></textarea></div>
+<div class="row" id="promptRow"><label>系統提示詞</label><textarea id="trPrompt"></textarea></div>
 </div>
 <h2 style="margin-top:18px">斷句與校正</h2>
 <div class="hint">流程:語音辨識 →(斷句)→(校正)→ 翻譯。斷句、校正可以各自選本機 AI 或雲端 API 與不同的模型,翻譯沿用上方的翻譯引擎
@@ -397,19 +398,19 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
 <h2>名詞搜尋 AI</h2>
 <div class="hint">「修正字典 → 遊戲名詞 → 🔍 搜尋名詞」用的 AI:依知識列出名詞,或從 Wikipedia、Wiki 網頁、字幕存檔挑出名詞與譯名;雲端模型列的名詞較準。<br>
 直播後的摘要請用 FWhisperGUI 處理錄影檔(離線轉錄比直播字幕準確,v1.27.0 起拿掉直播字幕的「整理」)。</div>
-<div class="row"><label>名詞搜尋用的 AI</label><select id="sumAi">
+<div class="row"><label>名詞搜尋用的 AI</label><select id="termAi">
   <option value="llama">本機 AI</option>
   <option value="api">雲端 API(上方翻譯的雲端 API 設定)</option></select></div>
-<div class="row sumLlama"><label>模型</label><input type="text" id="sumModel" placeholder="空白 = 跟校正設定相同"></div>
-<div class="row sumLlama"><label>本機 AI 位址</label><input type="text" id="sumUrl" placeholder="空白 = 跟校正設定相同"></div>
-<div class="row sumOwn"><label>名詞搜尋用的模型</label><select id="sumFile"><option value="">(跟斷句 / 校正相同)</option></select></div>
+<div class="row sumLlama"><label>模型</label><input type="text" id="termModel" placeholder="空白 = 跟校正設定相同"></div>
+<div class="row sumLlama"><label>本機 AI 位址</label><input type="text" id="termUrl" placeholder="空白 = 跟校正設定相同"></div>
+<div class="row sumOwn"><label>名詞搜尋用的模型</label><select id="termFile"><option value="">(跟斷句 / 校正相同)</option></select></div>
 <div class="row sumOwn"><label></label><span id="sumOwnText" class="hint" style="margin:0;color:#8bc34a"></span></div>
-<div class="row sumOwn sumFileOpt"><label>另外啟動一個 llama-server</label><input type="checkbox" id="sumSeparate">
+<div class="row sumOwn sumFileOpt"><label>另外啟動一個 llama-server</label><input type="checkbox" id="termSeparate">
   <span class="hint" style="margin:0">不勾(預設):搜尋時暫時換掉斷句 / 校正用的 llama-server(連接埠 +1),下次開始字幕自動換回,不多佔顯示卡記憶體,但字幕進行中不能用另選的模型搜尋。
   勾選:另外啟動在連接埠 +2,字幕進行中也能搜尋,但三個模型同時佔顯示卡記憶體(顯示卡記憶體夠大再用)</span></div>
-<div class="row sumApi"><label>雲端模型</label><input type="text" id="sumApiModel" placeholder="空白 = 跟上方雲端 API 的模型相同"></div>
-<div class="row sumOwn"><label>搜尋時加大 context</label><input type="checkbox" id="sumBoost">
-  <input type="number" id="sumBoostCtx" min="4096" max="131072" step="4096" style="width:90px">
+<div class="row sumApi"><label>雲端模型</label><input type="text" id="termApiModel" placeholder="空白 = 跟上方雲端 API 的模型相同"></div>
+<div class="row sumOwn"><label>搜尋時加大 context</label><input type="checkbox" id="termBoost">
+  <input type="number" id="termBoostCtx" min="4096" max="131072" step="4096" style="width:90px">
   <span class="hint" style="margin:0">用這個 context 重新載入名詞搜尋用的模型(字幕停止中,或另外啟動時),一次能讀較多網頁 / 字幕內容;下次開始字幕時自動換回</span></div>
 <div class="hint">要用通用模型(Qwen、Gemma 等),純翻譯模型(PLaMo、HY-MT、Sakura)做不到。Gemma 4 E4B 支援到 128K context,context 32K 約多佔 1.8 GB 顯示卡記憶體。</div>
 

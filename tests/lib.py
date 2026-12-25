@@ -204,7 +204,7 @@ class Browser:
         until(lambda: self.js("typeof lcLoad === 'function' && typeof setState === 'function'"), "背景程式載入")
         self._archive()
         ok(self.js(FAKE_JS, f"http://127.0.0.1:{self.http.server_port}/"), "無法換掉服務啟動器,為了安全停止測試")
-        self.set(engine="llama", llamaPreset="generic", s2tPost=False, llamaFallback=False, targetLang="zh-TW", language="ja")
+        self.set(engine="llama", llamaPreset="generic", s2tPost=False, trFallback=False, targetLang="zh-TW", language="ja")
         self.fake = None
         # 擴充功能自己的頁面:送指令、收廣播用
         self.page = self.open("archive.html")

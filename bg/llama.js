@@ -25,7 +25,7 @@ const slotFns = (set, n) => (set.llamaPlan && set.llamaPlan.slots.find(x => x.sl
 const isStepFn = k => k === 'seg' || k === 'fix' || k === 'recheck';
 // 聲音模組(mmproj,聽音重新辨識用):載入在跑「聽音重新辨識」模型的那個 llama-server
 // (沒有另外選時 = 斷句 / 校正用的模型;跟翻譯相同 → slot 1)
-const llamaMmproj = set => (!set.__termAi && set.llamaStepMmproj && slotOf(set) === (set.llamaPlan ? set.llamaPlan.use.recheck : 1)) ? set.llamaStepMmproj : '';
+const llamaMmproj = set => (!set.__termAi && set.recheckMmproj && slotOf(set) === (set.llamaPlan ? set.llamaPlan.use.recheck : 1)) ? set.recheckMmproj : '';
 // llama.pid 記錄的模型(含聲音模組),跟目前設定不同就重開
 // v1.20.0 起也記 context 大小(名詞搜尋時會暫時用較大的 context 重開,下次開始字幕再換回來)
 const llamaWant = set => set.llamaModelFile + (llamaMmproj(set) ? '|' + llamaMmproj(set) : '') + '#ctx=' + (Number(set.llamaCtx) || 4096);
@@ -85,7 +85,7 @@ function ensureLlama(set) {
     if (!r.ok) return r;
     S.launching = true;
     broadcast({ type: 'notice', text: stepOnly ? who + '啟動中,載入完成前先用規則斷句、不校正'
-      : who + '啟動中,模型載入完成前' + (set.llamaFallback ? '先用 Google 翻譯' : '翻譯會稍候') });
+      : who + '啟動中,模型載入完成前' + (set.trFallback ? '先用 Google 翻譯' : '翻譯會稍候') });
     const t0 = Date.now(), wait = Math.max(10, Number(set.llamaWaitSec) || 180) * 1000;
     while (Date.now() - t0 < wait) {
       await new Promise(r => setTimeout(r, 1500));

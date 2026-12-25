@@ -41,7 +41,7 @@ const LC_DEFAULTS = {
   llamaExe: '',             // 內建啟動用的 llama-server.exe;空白 = 用「下載 / 更新」安裝的版本
   llamaModelDir: '',        // 模型資料夾(往下 3 層找 .gguf)
   llamaModelFile: '',       // 選用的模型(相對於模型資料夾的路徑)
-  llamaStepMmproj: '',      // 聲音模組(mmproj):載入在跑「聽音重新辨識」模型的 llama-server
+  recheckMmproj: '',      // 聲音模組(mmproj):載入在跑「聽音重新辨識」模型的 llama-server
   segFile: '', fixFile: '', recheckFile: '',   // 內建啟動:斷句、校正、聽音重新辨識各自的模型檔(空白 = 用 llamaStepFile;v1.29.0)
   llamaStepFile: '',        // 斷句 / 校正用的模型(空白 = 跟翻譯相同;不同時另外啟動一個 llama-server,連接埠 +1)
   llamaNgl: '',             // GPU 層數;空白 = 自動(依顯示卡記憶體)
@@ -52,9 +52,9 @@ const LC_DEFAULTS = {
   useGlossary: true,         // 把字典的翻譯術語表(.terms)帶進翻譯
   builtinGlossary: true,     // 內建直播 / 遊戲用語表(日→繁中),使用者術語優先
   shortPhrases: true,        // 常用日文短句直接對照,不呼叫翻譯
-  llamaContext: 3,           // 帶入前幾句當上下文
-  llamaPrompt: '你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。',
-  llamaFallback: true,       // 本機 / API / DeepL 失敗時改用 Google
+  trContext: 3,           // 帶入前幾句當上下文
+  trPrompt: '你是直播即時字幕的翻譯員。請把使用者給的最後一句台詞翻譯成自然、口語的台灣繁體中文。只輸出譯文,不要解釋、不要加引號。人名、專有名詞保持一致。',
+  trFallback: true,       // 本機 / API / DeepL 失敗時改用 Google
   s2tPost: true,             // 目標繁中時,LLM / API / DeepL 輸出再經 OpenCC s2twp(簡轉繁 + 台灣用語)
 
   // 雲端 AI API(金鑰只存在本機 chrome.storage.local,不會同步)
@@ -121,14 +121,14 @@ const LC_DEFAULTS = {
   archiveDays: 90,           // 保留天數(0 = 永久保留);開始字幕時清理
   archiveSrt: true,          // 另外輸出 SRT
   archiveLoad: true,         // 同一個網址再開字幕時,在歷史面板顯示上一場的紀錄
-  // 名詞搜尋 AI(v1.27.0;設定名稱沿用 v1.20 整理功能的 sum*,整理已拿掉)
-  sumAi: 'llama',            // llama 本機 / api 雲端
-  sumModel: '', sumUrl: '',  // 本機:模型 / 位址(空白 = 跟校正相同;內建啟動時用下面的 sumFile)
-  sumFile: '',               // 內建啟動:名詞搜尋用的模型檔(空白 = 跟斷句 / 校正相同)
-  sumSeparate: false,        // 另外啟動一個 llama-server(連接埠 +2);不勾 = 暫時換掉斷句 / 校正用的(連接埠 +1)
-  sumApiModel: '',           // 雲端:名詞搜尋用的模型(空白 = 跟翻譯的雲端 API 模型相同)
-  sumBoost: true,            // 內建啟動:搜尋時用較大的 context 重新載入(字幕進行中不會)
-  sumBoostCtx: 32768,
+  // 名詞搜尋 AI(v1.27.0;v2.0.0 以前的設定名稱是 sum*)
+  termAi: 'llama',            // llama 本機 / api 雲端
+  termModel: '', termUrl: '',  // 本機:模型 / 位址(空白 = 跟校正相同;內建啟動時用下面的 termFile)
+  termFile: '',               // 內建啟動:名詞搜尋用的模型檔(空白 = 跟斷句 / 校正相同)
+  termSeparate: false,        // 另外啟動一個 llama-server(連接埠 +2);不勾 = 暫時換掉斷句 / 校正用的(連接埠 +1)
+  termApiModel: '',           // 雲端:名詞搜尋用的模型(空白 = 跟翻譯的雲端 API 模型相同)
+  termBoost: true,            // 內建啟動:搜尋時用較大的 context 重新載入(字幕進行中不會)
+  termBoostCtx: 32768,
   // 字幕樣式
   layout: 'combined',        // combined 原文與譯文同一框 / split 各自一個懸浮框
   fontFamily: '',            // 空白 = 預設(Noto Sans TC / 微軟正黑體)
@@ -149,8 +149,48 @@ const LC_LANGS = [
 ];
 const lcLangName = c => (LC_LANGS.find(l => l[0] === c) || [, c])[1];
 
-function lcLoad() {
-  return new Promise(r => chrome.storage.local.get(LC_DEFAULTS, r));
+// 設定改名(v2.0.0):舊名稱 → 新名稱。第一次讀設定時先備份全部設定,再把舊名稱的值複製到新名稱
+//   舊名稱的值留著不刪,退回 v1.x 時才不會變回預設;之後再有設定要改名,加進這裡並把 LC_SETTINGS_VER 加 1
+const LC_RENAMED = {
+  sumAi: 'termAi', sumModel: 'termModel', sumUrl: 'termUrl', sumFile: 'termFile', sumSeparate: 'termSeparate',
+  sumApiModel: 'termApiModel', sumBoost: 'termBoost', sumBoostCtx: 'termBoostCtx',
+  llamaPrompt: 'trPrompt', llamaContext: 'trContext', llamaFallback: 'trFallback', llamaStepMmproj: 'recheckMmproj'
+};
+const LC_SETTINGS_VER = 2;   // 存在 settingsVer:已經轉換到哪一版
+const LC_NO_BACKUP = ['settingsBackup', 'settingsVer', 'updateInfo', 'modelCat'];   // 備份本身與更新檢查的快取不用備份
+// 還沒轉換的項目:只有舊名稱、沒有新名稱的 → { 新名稱: 值 }
+const lcRenamed = o => Object.fromEntries(Object.entries(LC_RENAMED).filter(([a, b]) => Object.hasOwn(o, a) && !Object.hasOwn(o, b)).map(([a, b]) => [b, o[a]]));
+// 背景與各頁面可能同時讀設定:用同一把鎖,只有一個會真的轉換。備份或寫入失敗就不記為已轉換,下次讀設定再試
+function lcMigrate() {
+  return navigator.locks.request('lcSettings', async () => {
+    const all = await chrome.storage.local.get(null);
+    if (all.settingsVer >= LC_SETTINGS_VER) return;
+    const data = Object.fromEntries(Object.entries(all).filter(([k]) => !LC_NO_BACKUP.includes(k)));
+    if (Object.keys(data).length) await chrome.storage.local.set({ settingsBackup: { at: Date.now(), data } });
+    await chrome.storage.local.set({ ...lcRenamed(all), settingsVer: LC_SETTINGS_VER });
+  }).catch(e => console.warn('[live-caption] 舊設定還沒轉換:', e));
+}
+// 把設定還原成備份時的樣子(設定頁「還原升級前的設定」);備份之後才改過的項目回到預設值,備份留著
+function lcRestoreBackup() {
+  return navigator.locks.request('lcSettings', async () => {
+    const { settingsBackup: b } = await chrome.storage.local.get('settingsBackup');
+    if (!b) throw new Error('沒有備份');
+    const data = { ...b.data, ...lcRenamed(b.data) };
+    await chrome.storage.local.set({ ...data, settingsVer: LC_SETTINGS_VER });
+    await chrome.storage.local.remove(Object.keys(LC_DEFAULTS).filter(k => !Object.hasOwn(data, k)));
+  });
+}
+
+async function lcLoad() {
+  const read = () => new Promise(r => chrome.storage.local.get({ ...LC_DEFAULTS, settingsVer: 0 }, r));
+  let s = await read();
+  if (s.settingsVer < LC_SETTINGS_VER) {
+    await lcMigrate(); s = await read();
+    // 轉換沒有成功(例如空間不足):先照舊名稱的值使用,不要變回預設
+    if (s.settingsVer < LC_SETTINGS_VER) Object.assign(s, lcRenamed(await chrome.storage.local.get([...Object.keys(LC_RENAMED), ...Object.values(LC_RENAMED)])));
+  }
+  delete s.settingsVer;
+  return s;
 }
 
 // 本機 AI 由擴充功能內建啟動(自動啟動 + 內建啟動 + 已選模型檔):實際用的是「啟動時載入的模型」

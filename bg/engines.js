@@ -87,7 +87,7 @@ async function googleLocked(text, set, lang) {
 // 前文:短回答(「大丈夫」「まだ」這類)容易被上一句帶偏、把上一句也翻進來(v1.25.0,參考 VocaLume 4.7.1):
 //   6 個字以內不帶前文,15 個字以內只帶 1 句
 function ctxFor(text, set) {
-  let n = Math.max(0, set.llamaContext | 0);
+  let n = Math.max(0, set.trContext | 0);
   const len = String(text || '').replace(/[\s\p{P}\p{S}]/gu, '').length;
   if (len <= 6) n = 0; else if (len <= 15) n = Math.min(n, 1);
   return n ? ctxLines.slice(-n) : [];   // slice(-0) 會取全部,0 句要明確給空陣列
@@ -176,7 +176,7 @@ function buildPrompt(text, lang, set) {
     const names = set.useGlossary ? [...new Set([...glossary.names, ...activeTerms().map(t => t.src)])].slice(0, 80) : [];
     const sys = '你是直播即時字幕的校對兼翻譯員。輸入是語音辨識(Whisper)的結果,可能有同音字、錯誤漢字、人名寫錯、斷句不完整等錯誤。\n'
       + '1. fix:只修正明顯的辨識錯誤(依上下文與已知專有名詞判斷),保持原語言與原意,不要潤飾、不要增刪內容;沒把握就保持原樣。\n'
-      + `2. tr:把修正後的句子翻譯成自然口語的${HY_LANG[tl] === '繁体中文' ? '台灣繁體中文' : (EN_LANG[tl] || tl)}。` + (set.llamaPrompt ? '\n翻譯風格補充:' + set.llamaPrompt : '') + '\n'
+      + `2. tr:把修正後的句子翻譯成自然口語的${HY_LANG[tl] === '繁体中文' ? '台灣繁體中文' : (EN_LANG[tl] || tl)}。` + (set.trPrompt ? '\n翻譯風格補充:' + set.trPrompt : '') + '\n'
       + '只輸出 JSON:{"fix":"…","tr":"…"}';
     let u = '';
     if (names.length) u += '【已知專有名詞】' + names.join('、') + '\n';
@@ -195,7 +195,7 @@ function buildPrompt(text, lang, set) {
   if (terms.length) u += '【譯名對照,請照用】\n' + terms.map(t => `${t.src} → ${t.dst}`).join('\n') + '\n\n';
   if (prev.length) u += '【前文(僅供參考,不要翻譯)】\n' + prev.map(p => `${p.src}\n→ ${p.tr}`).join('\n') + '\n\n';
   u += '【請翻譯這一句】\n' + text;
-  return { messages: [{ role: 'system', content: set.llamaPrompt + `\n目標語言:${tl}` }, { role: 'user', content: u }],
+  return { messages: [{ role: 'system', content: set.trPrompt + `\n目標語言:${tl}` }, { role: 'user', content: u }],
            params: { temperature: 0.3 } };
 }
 
@@ -206,7 +206,7 @@ async function llamaCall(p, set) {
     // 斷句 / 校正用的還沒就緒:直接失敗(改用規則斷句、不校正),不擋住字幕
     if (set.__step && S !== llamaSlots[1]) throw new Error('斷句 / 校正用的本地 AI 載入中');
     // 擴充功能剛啟動的本地 AI 還沒就緒:可改用 Google 時直接失敗交給後援,否則等它就緒
-    if (set.llamaFallback) throw new Error('本地 AI 啟動中');
+    if (set.trFallback) throw new Error('本地 AI 啟動中');
     await S.ready;
   }
   const base = llamaBase(set);
@@ -428,7 +428,7 @@ const ENGINE_NAME = { llama: '本機 llama', api: 'API', deepl: 'DeepL' };
 const trCache = new Map();
 const CACHE_MAX = 300;
 // 跟譯文無關的設定(字幕樣式、懸浮框 / 懸浮球位置、存檔、更新檢查等)變動時不用清(v1.31.2)
-const trKeep = k => !(k in LC_DEFAULTS) || (CFG_PAGE.includes(k) && k !== 'targetLang') || /^(archive|sum|qtB|qtIn|gameWikis|chatRate|idleMin|showConsole|updateCheck)/.test(k);
+const trKeep = k => !(k in LC_DEFAULTS) || (CFG_PAGE.includes(k) && k !== 'targetLang') || /^(archive|term|qtB|qtIn|gameWikis|chatRate|idleMin|showConsole|updateCheck)/.test(k);
 chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && Object.keys(c).some(k => !trKeep(k))) trCache.clear(); });
 function cacheKey(text, lang, set) {
   const preset = set.engine === 'api' ? set.apiProvider + set.apiPreset + (set[lcApiModelKey(set.apiProvider)] || '') : set.engine === 'llama' ? set.llamaModel + set.llamaPreset : '';
@@ -484,7 +484,7 @@ async function translateUncached(text, lang, set) {
       const by = set.engine === 'api' ? ({ openai: 'API', claude: 'Claude', gemini: 'Gemini' }[set.apiProvider]) : (set.engine === 'deepl' ? 'DeepL' : set.engine);
       return { ...r, by };
     } catch (e) {
-      if (!set.llamaFallback) throw e;
+      if (!set.trFallback) throw e;
       return { tr: await googleLocked(text, set, lang), by: 'google',
                warn: `${ENGINE_NAME[set.engine]} 失敗,改用 Google:` + e.message, fbFrom: ENGINE_NAME[set.engine] };
     }

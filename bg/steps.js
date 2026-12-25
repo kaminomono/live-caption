@@ -3,36 +3,36 @@
 
 // ---------- 名詞搜尋 AI(v1.27.0):設定頁「遊戲名詞 → 搜尋名詞」用 ----------
 // v1.20〜1.26 的「整理」(直播字幕摘要)已拿掉:直播字幕聽錯、幻聽較多,摘要改用 FWhisperGUI 處理錄影檔;
-// 原本整理用的 AI 設定(sumAi、sumFile、sumSeparate、sumApiModel、sumBoost…)保留,改給名詞搜尋用
+// 原本整理用的 AI 設定(termAi、termFile、termSeparate、termApiModel、termBoost…)保留,改給名詞搜尋用
 function termAiSet(set) {
-  if (set.sumAi === 'api') {
+  if (set.termAi === 'api') {
     // 雲端:可以另外選模型(空白 = 跟翻譯的雲端 API 模型相同)
-    const m = (set.sumApiModel || '').trim();
+    const m = (set.termApiModel || '').trim();
     if (!m) return set;
     const k = lcApiModelKey(set.apiProvider);
     return { ...set, [k]: m };
   }
   if (set.llamaSumUrl) return { ...set, llamaUrl: set.llamaSumUrl, llamaModel: set.llamaSumModel, slot: set.llamaSumSlot, __termAi: true };
-  return stepSet(set, 'llama', set.sumModel, set.sumUrl);
+  return stepSet(set, 'llama', set.termModel, set.termUrl);
 }
 // 名詞搜尋用的 llama-server 啟動設定(另外選的模型不載入聲音模組)
 function termAiBase(set) {
-  if (set.llamaSumUrl) return { ...set, llamaUrl: set.llamaSumUrl, llamaModelFile: set.sumFile, llamaModel: set.llamaSumModel, slot: set.llamaSumSlot, __termAi: true };
+  if (set.llamaSumUrl) return { ...set, llamaUrl: set.llamaSumUrl, llamaModelFile: set.termFile, llamaModel: set.llamaSumModel, slot: set.llamaSumSlot, __termAi: true };
   const s = termAiSet(set);
   return s.llamaStepUrl && slotOf(s) === 2 ? stepLlama(set) : set;
 }
 const PURE_FILE = /plamo|hy-?mt|sakura/i;
 async function termAiInfo() {
   const set = await lcLoad();
-  const ai = set.sumAi === 'api' ? 'api' : 'llama', s = termAiSet(set);
+  const ai = set.termAi === 'api' ? 'api' : 'llama', s = termAiSet(set);
   const own = ai === 'llama' && lcLlamaOwn(set);
   const busy = state.status === 'running' || state.status === 'connecting';
-  const file = own ? (set.llamaSumUrl ? set.sumFile : s.llamaStepUrl && slotOf(s) === 2 ? set.llamaStepFile : set.llamaModelFile) : '';
+  const file = own ? (set.llamaSumUrl ? set.termFile : s.llamaStepUrl && slotOf(s) === 2 ? set.llamaStepFile : set.llamaModelFile) : '';
   // 另外選的模型要暫時換掉斷句 / 校正用的 llama-server:字幕進行中而且正在用它時不能換
   const swapBlocked = !!(set.llamaSumUrl && set.llamaSumSlot === 2 && busy && stepWanted(set));
   const pure = (!set.llamaSumUrl && pureStep(set, ai, s)) || (own && PURE_FILE.test(file));
   // 加大 context:字幕停止中,或用的是另外啟動的 llama-server(不影響字幕)
-  const boost = own && set.sumBoost && (!busy || set.llamaSumSlot === 3) ? Math.max(4096, Number(set.sumBoostCtx) || 32768) : 0;
+  const boost = own && set.termBoost && (!busy || set.llamaSumSlot === 3) ? Math.max(4096, Number(set.termBoostCtx) || 32768) : 0;
   const ctx = ai === 'llama' && own ? (boost || Number(set.llamaCtx) || 4096) : 0;
   const model = ai === 'api' ? s[lcApiModelKey(set.apiProvider)]
     : own ? file : s.llamaModel || '';
@@ -56,7 +56,7 @@ async function termAiPrepare() {
 }
 async function termAiCall(p) {
   const set = await lcLoad();
-  const ai = set.sumAi === 'api' ? 'api' : 'llama';
+  const ai = set.termAi === 'api' ? 'api' : 'llama';
   const out = await aiCall({ timeout: 300, ...p }, termAiSet(set), ai);
   return { ok: true, text: out };
 }
@@ -70,7 +70,7 @@ async function previewEngine(set) {
   if (!set.translate || mode === 'off') return null;
   if (mode === 'google' || set.engine === 'api' || set.engine === 'deepl' || set.engine === 'google') return { ...set, engine: 'google' };
   // 本機模型:校正模式輸出 JSON,預覽只要翻譯,改用一般翻譯格式
-  return { ...set, llamaPreset: set.llamaPreset === 'correct' ? 'generic' : set.llamaPreset, llamaFallback: false };
+  return { ...set, llamaPreset: set.llamaPreset === 'correct' ? 'generic' : set.llamaPreset, trFallback: false };
 }
 
 function schedulePreview(m) {
@@ -180,7 +180,7 @@ function knownNames(set) {
   return set.useGlossary ? [...new Set([...glossary.names, ...activeTerms().map(t => t.src)])].slice(0, 80) : [];
 }
 function prevLines(set) {
-  const n = Math.max(0, set.llamaContext | 0);
+  const n = Math.max(0, set.trContext | 0);
   return n ? ctxLines.slice(-n) : [];
 }
 // 校正結果改太多(超過一半)就不採用,避免 AI 自己改寫內容
@@ -209,7 +209,7 @@ async function aiSegment(frags, set, withFix, withTr) {
     + '句子讀起來不合理、很可能聽錯但不知道怎麼改時,該句的 unsure 設為 true。\n'
                  : '不可以改寫、增刪任何內容,只能調整斷句與標點。\n';
   const uq = withFix ? ',"unsure":false' : '';
-  if (withTr) sys += `每一句再翻譯成自然口語的${tlName}。` + (set.llamaPrompt ? '翻譯風格補充:' + set.llamaPrompt : '') + '\n'
+  if (withTr) sys += `每一句再翻譯成自然口語的${tlName}。` + (set.trPrompt ? '翻譯風格補充:' + set.trPrompt : '') + '\n'
     + `只輸出 JSON:{"sentences":[{"src":"原文句子","tr":"譯文"${uq}}]}`;
   else sys += withFix ? `只輸出 JSON:{"sentences":[{"src":"句子1"${uq}}]}` : '只輸出 JSON:{"sentences":["句子1","句子2"]}';
   const names = knownNames(set), lang = frags[0].lang;

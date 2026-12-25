@@ -49,7 +49,7 @@ def test_requests(b):
         out[name] = dict(請求=shot(), 結果=[{x: m.get(x) for x in ("type", "text", "tr", "fix", "note", "err") if x in m} for m in got])
     # 名詞搜尋 AI
     for ai in ("llama", "api"):
-        b.set(sumAi=ai); out["名詞搜尋-" + ai] = [b.send(dict(type="termAiCall", p=dict(messages=[dict(role="system", content="S"), dict(role="user", content="U")], params=dict(temperature=.2), json=True, schema=dict(type="object", properties=dict(items=dict(type="array"))), maxTokens=500))), shot()]
+        b.set(termAi=ai); out["名詞搜尋-" + ai] = [b.send(dict(type="termAiCall", p=dict(messages=[dict(role="system", content="S"), dict(role="user", content="U")], params=dict(temperature=.2), json=True, schema=dict(type="object", properties=dict(items=dict(type="array"))), maxTokens=500))), shot()]
     new = json.dumps(out, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
     if os.environ.get("LC_UPDATE_GOLDEN"):
         os.makedirs(os.path.dirname(GOLD), exist_ok=True); open(GOLD, "w", encoding="utf-8", newline="\n").write(new); return

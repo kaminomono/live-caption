@@ -14,15 +14,15 @@ lcLoad = async () => {
     // 斷句 / 校正用本機 AI 時一律用「斷句 / 校正用的模型」(設定頁會藏起各自的模型、位址欄位)
     for (const k of ['seg', 'fix']) if (s[k + 'Ai'] === 'llama') { s[k + 'Model'] = ''; s[k + 'Url'] = ''; }
     s.recheckModel = ''; s.recheckUrl = '';   // 聽音重新辨識預設也用「斷句 / 校正用的模型」(要選聲音模組 mmproj)
-    // 名詞搜尋 AI(v1.27.0 起;設定名稱沿用 v1.20 整理功能的 sum*)
-    if (s.sumAi === 'llama') {
-      s.sumModel = ''; s.sumUrl = '';   // 名詞搜尋預設用「斷句 / 校正用的模型」
+    // 名詞搜尋 AI(v1.27.0;設定名稱 v2.0.0 起是 term*)
+    if (s.termAi === 'llama') {
+      s.termModel = ''; s.termUrl = '';   // 名詞搜尋預設用「斷句 / 校正用的模型」
       // 另外選了模型:暫時換掉斷句 / 校正用的 llama-server(連接埠 +1),或另外啟動一個(連接埠 +2)
       const stepFile = s.llamaStepFile && s.llamaStepFile !== s.llamaModelFile ? s.llamaStepFile : s.llamaModelFile;
-      if (s.sumFile && s.sumFile !== stepFile) {
-        s.llamaSumSlot = s.sumSeparate ? 3 : 2;
-        s.llamaSumUrl = 'http://127.0.0.1:' + (llamaPort(s) + (s.sumSeparate ? 2 : 1));
-        s.llamaSumModel = lcLlamaModelName(s.sumFile);
+      if (s.termFile && s.termFile !== stepFile) {
+        s.llamaSumSlot = s.termSeparate ? 3 : 2;
+        s.llamaSumUrl = 'http://127.0.0.1:' + (llamaPort(s) + (s.termSeparate ? 2 : 1));
+        s.llamaSumModel = lcLlamaModelName(s.termFile);
       }
     }
     // 選了跟翻譯不同的模型:另外啟動一個 llama-server(連接埠 +1)
@@ -148,6 +148,8 @@ function keepAlive() {
   keepAliveAt = Date.now();
   chrome.runtime.getPlatformInfo().catch(() => {});
 }
+
+lcLoad().catch(() => {});   // 更新後一啟動就備份並轉換舊設定(v2.0.0;已經轉換過就只是讀一次)
 
 chrome.commands.onCommand.addListener(async (cmd, tab) => {
   await ready;

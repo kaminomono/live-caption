@@ -142,7 +142,7 @@ function useShow() {
   }
   if (own) for (const k of ['seg', 'fix', 'recheck']) {
     const [t, bad] = slotText(k);
-    put(k + 'Use', t + (k === 'recheck' ? (set.llamaStepMmproj ? '+ 聲音模組' : ' ⚠ 尚未選聲音模組') : ''), bad);
+    put(k + 'Use', t + (k === 'recheck' ? (set.recheckMmproj ? '+ 聲音模組' : ' ⚠ 尚未選聲音模組') : ''), bad);
   }
 }
 
@@ -316,6 +316,16 @@ $('updRunOpt').onclick = async () => {
   if (r.ok) e.textContent = '已開啟更新視窗;完成後到 chrome://extensions 按 ↻ 重新載入';
   else { e.className = 'msg bad'; e.textContent = `無法自動執行(${r.error}),請手動執行資料夾裡的「更新.bat」`; }
 };
+// 還原設定改名前的備份(v2.0.0):有備份才顯示
+lcLoad().then(() => chrome.storage.local.get('settingsBackup')).then(({ settingsBackup: b }) => {
+  $('restoreRow').style.display = b ? '' : 'none';
+  if (b) $('restoreAt').textContent = new Date(b.at).toLocaleString();
+});
+$('restoreOld').onclick = async () => {
+  if (!confirm(`把所有設定還原成 ${$('restoreAt').textContent} 備份時的樣子?\n\n之後改過的設定(包含 API 金鑰、字典綁定的頻道)都會被換掉。修正字典與字幕存檔不受影響。`)) return;
+  try { await lcRestoreBackup(); location.reload(); }
+  catch (e) { $('restoreMsg').textContent = '還原失敗:' + e.message; }
+};
 // 輸入翻譯:排除的網站(一行一個網域;貼網址也可以)
 lcLoad().then(s => { $('qtBlockTxt').value = (Array.isArray(s.qtBlock) ? s.qtBlock : []).join('\n'); });
 $('qtBlockTxt').addEventListener('change', () => {
@@ -448,7 +458,7 @@ function showEngine() {
   const e = $('engine').value, p = $('apiProvider').value;
   document.querySelectorAll('.eng').forEach(d => d.classList.toggle('on', d.dataset.eng.split(' ').includes(e)));
   // 翻譯不是本機 AI、但其他功能有用到:本機 AI 的設定(模型資料夾、啟動方式)也要看得到
-  const others = [['chatEngine', '聊天室翻譯'], ['qtEngine', '輸入 / 選取翻譯'], ['segAi', '斷句', 'segMode', 'ai'], ['fixAi', '校正', 'fixMode', 'ai'], ['recheckMode', '聽音重新辨識'], ['sumAi', '名詞搜尋']]
+  const others = [['chatEngine', '聊天室翻譯'], ['qtEngine', '輸入 / 選取翻譯'], ['segAi', '斷句', 'segMode', 'ai'], ['fixAi', '校正', 'fixMode', 'ai'], ['recheckMode', '聽音重新辨識'], ['termAi', '名詞搜尋']]
     .filter(([id, , on, v]) => $(id).value === 'llama' && (!on || $(on).value === v)).map(x => x[1]);
   // 只有名詞搜尋(預設就是本機 AI)時,有設定模型資料夾才顯示,免得沒用本機 AI 的人看到一堆欄位
   const extra = e !== 'llama' && (others.some(x => x !== '名詞搜尋') || (others.length > 0 && !!$('llamaModelDir').value.trim()));
@@ -459,7 +469,7 @@ function showEngine() {
   const preset = e === 'api' ? $('apiPreset').value : $('llamaPreset').value;
   $('promptRow').style.opacity = (preset === 'generic' || preset === 'correct') ? 1 : 0.4;
 }
-['engine', 'apiProvider', 'apiPreset', 'llamaPreset', 'chatEngine', 'qtEngine', 'segMode', 'segAi', 'fixMode', 'fixAi', 'recheckMode', 'sumAi'].forEach(id => $(id).addEventListener('change', showEngine));
+['engine', 'apiProvider', 'apiPreset', 'llamaPreset', 'chatEngine', 'qtEngine', 'segMode', 'segAi', 'fixMode', 'fixAi', 'recheckMode', 'termAi'].forEach(id => $(id).addEventListener('change', showEngine));
 $('apiService').addEventListener('change', () => {
   const v = $('apiService').value;
   if (!v) return;
@@ -561,7 +571,7 @@ async function llamaPoll(force) {
   llamaPollT = setTimeout(llamaPoll, 4000);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) llamaPoll(true); });
-['llamaAutoStart', 'llamaLaunch', 'llamaModelFile', 'llamaStepFile', 'llamaStepMmproj', 'llamaUrl', 'translate', 'engine',
+['llamaAutoStart', 'llamaLaunch', 'llamaModelFile', 'llamaStepFile', 'recheckMmproj', 'llamaUrl', 'translate', 'engine',
  'segMode', 'segAi', 'segFile', 'fixMode', 'fixAi', 'fixFile', 'recheckMode', 'recheckFile', 'chatTr', 'chatEngine', 'chatLlamaSrc', 'qtEngine', 'qtLlamaSrc']
   .forEach(id => $(id) && $(id).addEventListener('change', () => setTimeout(() => { llamaPoll(true); planShow(); }, 300)));
 
@@ -573,7 +583,7 @@ async function planShow() {
   const plan = lcLlamaPlan(set), port = (() => { try { return Number(new URL(set.llamaUrl).port) || 80; } catch { return 8080; } })();
   let sum = 0;
   const L = plan.slots.filter(s => s.fns.length && s.file).map(s => {
-    const mm = set.llamaStepMmproj && plan.use.recheck === s.slot ? MODELS_SIZE[set.llamaStepMmproj] || 0 : 0;
+    const mm = set.recheckMmproj && plan.use.recheck === s.slot ? MODELS_SIZE[set.recheckMmproj] || 0 : 0;
     const size = (MODELS_SIZE[s.file] || 0) + mm;
     sum += size ? size + 0.8 * (1 << 30) : 0;   // context 等另外約 0.8 GB
     return `‧ ${s.file}${size ? `(${fmtGB(size)}${mm ? ',含聲音模組' : ''})` : ''}:${fnNames(s.fns)}(連接埠 ${port + s.slot - 1}${s.auto ? '' : ',用到時才啟動'})`;
@@ -636,8 +646,8 @@ async function llamaScan() {
   };
   fill(sel, r.models.length ? '(請選擇)' : '(資料夾裡沒有 .gguf)', r.models);
   fill($('llamaStepFile'), '(跟翻譯相同)', r.models);
-  for (const id of ['segFile', 'fixFile', 'recheckFile', 'sumFile']) fill($(id), STEP_FIRST, r.models);
-  fill($('llamaStepMmproj'), '(不使用)', r.mmproj || []);
+  for (const id of ['segFile', 'fixFile', 'recheckFile', 'termFile']) fill($(id), STEP_FIRST, r.models);
+  fill($('recheckMmproj'), '(不使用)', r.mmproj || []);
   for (const id of ['chatLlamaSrc', 'qtLlamaSrc']) fill($(id), null, r.models, 'file:');
   chatModelShow(); planShow();
   llamaOwnShow();
@@ -681,9 +691,9 @@ $('llamaDl').onclick = async () => {
   if (set.llamaModel) setOptions($('llamaModel'), [], set.llamaModel, true);
   if (set.llamaModelFile) setOptions($('llamaModelFile'), [], set.llamaModelFile, true);
   if (set.llamaStepFile) setOptions($('llamaStepFile'), [], set.llamaStepFile, true);
-  if (set.llamaStepMmproj) setOptions($('llamaStepMmproj'), [], set.llamaStepMmproj, true);
+  if (set.recheckMmproj) setOptions($('recheckMmproj'), [], set.recheckMmproj, true);
   for (const id of ['segFile', 'fixFile', 'recheckFile']) $(id).add(new Option(STEP_FIRST, ''));
-  for (const id of ['segFile', 'fixFile', 'recheckFile', 'sumFile']) if (set[id]) setOptions($(id), [], set[id], true);
+  for (const id of ['segFile', 'fixFile', 'recheckFile', 'termFile']) if (set[id]) setOptions($(id), [], set[id], true);
   for (const id of ['chatLlamaSrc', 'qtLlamaSrc']) if (lcSrcFile(set[id])) $(id).add(new Option(lcSrcFile(set[id]), set[id]));
   bind(set);
   llamaKindShow();
@@ -776,9 +786,9 @@ function stepShow() {
       break;
     }
   }
-  if (rc === 'llama' && own && !$('llamaStepMmproj').value)
+  if (rc === 'llama' && own && !$('recheckMmproj').value)
     msgs.push('⚠ 聽音重新辨識(本機):請在上方內建啟動選「聲音模組(mmproj)」,並替聽音重新辨識選能聽聲音的模型(例如 Gemma 4 E4B)。');
-  if (rc === 'llama' && own && $('llamaStepMmproj').value && /plamo|hy-?mt|sakura/i.test(ownFile('recheck')))
+  if (rc === 'llama' && own && $('recheckMmproj').value && /plamo|hy-?mt|sakura/i.test(ownFile('recheck')))
     msgs.push('⚠ 聽音重新辨識選到純翻譯模型,請選能聽聲音的通用模型(例如 Gemma 4 E4B)。');
   if (rc === 'gemini' && !$('apiKeyGemini').value.trim())
     msgs.push('⚠ 聽音重新辨識(Gemini):請先在上方雲端 API 填 Gemini API Key。');
@@ -788,7 +798,7 @@ function stepShow() {
   useShow();
 }
 ['segMode', 'fixMode', 'segAi', 'fixAi', 'segModel', 'fixModel', 'segUrl', 'fixUrl', 'engine', 'llamaPreset', 'apiPreset',
- 'segFile', 'fixFile', 'recheckFile', 'recheckMode', 'recheckGeminiModel', 'apiKeyGemini', 'llamaStepMmproj',
+ 'segFile', 'fixFile', 'recheckFile', 'recheckMode', 'recheckGeminiModel', 'apiKeyGemini', 'recheckMmproj',
  'apiProvider', 'llamaModel', 'llamaUrl', 'apiModelOpenai', 'apiModelClaude', 'apiModelGemini']
   .forEach(id => { $(id).addEventListener('change', stepShow); $(id).addEventListener('input', stepShow); });
 document.querySelectorAll('.stepList').forEach(b => b.onclick = async () => {
@@ -833,21 +843,21 @@ setTimeout(archInfo, 800);   // 等設定值載入後再讀
 
 // ---------- 名詞搜尋 AI(v1.20.0 整理的 AI 設定,v1.27.0 改給名詞搜尋) ----------
 function sumShow() {
-  const own = $('sumAi').value === 'llama' && llamaOwn();
-  document.querySelectorAll('.sumLlama').forEach(d => d.style.display = $('sumAi').value === 'llama' && !own ? '' : 'none');
+  const own = $('termAi').value === 'llama' && llamaOwn();
+  document.querySelectorAll('.sumLlama').forEach(d => d.style.display = $('termAi').value === 'llama' && !own ? '' : 'none');
   document.querySelectorAll('.sumOwn').forEach(d => d.style.display = own ? '' : 'none');
-  document.querySelectorAll('.sumApi').forEach(d => d.style.display = $('sumAi').value === 'api' ? '' : 'none');
-  const step = ownStepFile() || $('llamaModelFile').value, sf = $('sumFile').value;
+  document.querySelectorAll('.sumApi').forEach(d => d.style.display = $('termAi').value === 'api' ? '' : 'none');
+  const step = ownStepFile() || $('llamaModelFile').value, sf = $('termFile').value;
   const other = sf && sf !== step;
   document.querySelectorAll('.sumFileOpt').forEach(d => d.style.display = own && other ? '' : 'none');
   let port = 8080;
   try { port = Number(new URL($('llamaUrl').value).port) || 80; } catch {}
   $('sumOwnText').textContent = other
-    ? `實際使用:${sf}(${$('sumSeparate').checked ? '另外啟動在連接埠 ' + (port + 2) : '搜尋時暫時換掉連接埠 ' + (port + 1) + ' 的模型'})`
+    ? `實際使用:${sf}(${$('termSeparate').checked ? '另外啟動在連接埠 ' + (port + 2) : '搜尋時暫時換掉連接埠 ' + (port + 1) + ' 的模型'})`
     : '實際使用:內建啟動的「斷句 / 校正用的模型」' + (step ? `(${step}${ownStepFile() ? '' : ',跟翻譯相同'})` : '(尚未選擇)');
   if (own && /plamo|hy-?mt|sakura/i.test(other ? sf : step)) $('sumOwnText').textContent += '  ⚠ 這是純翻譯模型,做不到名詞搜尋';
 }
-['sumAi', 'llamaAutoStart', 'llamaLaunch', 'llamaModelFile', 'llamaStepFile', 'sumFile', 'sumSeparate', 'llamaUrl']
+['termAi', 'llamaAutoStart', 'llamaLaunch', 'llamaModelFile', 'llamaStepFile', 'termFile', 'termSeparate', 'llamaUrl']
   .forEach(id => $(id).addEventListener('change', sumShow));
 setTimeout(sumShow, 800);
 

@@ -49,6 +49,8 @@ python tests/run.py --setup         重新安裝測試環境
 | `browser/test_requests.py` | **每種引擎送出的提示詞與請求**，跟 `golden/requests.json` 逐一比對 |
 | `browser/test_background.py` | 權限、存檔流程、快取、簡轉繁連線、逾時、等模型載入 |
 | `browser/test_ui.py` | 設定頁、字幕框、懸浮球、輸入翻譯 |
+| `browser/test_migrate.py` | v2.0.0 舊設定的備份、轉換、還原 |
+| `py/test_names.py` | 程式裡沒有殘留舊的設定名稱 |
 | `browser/test_sites.py` | 聊天室、貼文按鈕、YouTube 字幕模式（模擬頁面） |
 
 ## 提示詞與請求的基準

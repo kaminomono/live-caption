@@ -40,11 +40,11 @@ function qtSet(set, lang, src, dst, engine, terms, kind) {
            __chat: true, __qt: true, __sl: src !== 'auto' ? src : '', __info: {},
            __terms: useTerms && set.useGlossary ? qtTermList(set, lang, dst) : [],
            useGlossary: useTerms && set.useGlossary, builtinGlossary: useTerms && set.builtinGlossary,
-           shortPhrases: false, skipSameLang: false, llamaContext: 0,
+           shortPhrases: false, skipSameLang: false, trContext: 0,
            llamaPreset: set.llamaPreset === 'correct' ? 'generic' : set.llamaPreset,
            apiPreset: set.apiPreset === 'correct' ? 'generic' : set.apiPreset,
            // 字幕的提示詞寫死翻成繁中,這裡換成依目標語言的
-           llamaPrompt: `你是專業翻譯。請把使用者給的文字翻譯成${dst === 'zh-TW' ? '台灣繁體中文' : `${name}(${EN_LANG[dst] || dst})`}。`
+           trPrompt: `你是專業翻譯。請把使用者給的文字翻譯成${dst === 'zh-TW' ? '台灣繁體中文' : `${name}(${EN_LANG[dst] || dst})`}。`
              + (kind === 'input' ? '這是使用者要在網頁上送出的訊息(聊天、留言),用自然口語的說法。' : '')
              + '保留原本的換行、數字、網址與表情符號。只輸出譯文,不要解釋、不要加引號。' };
   if (eng === 'llama') Object.assign(qs, pickLlama(set, set.qtLlamaSrc, 'qt'));   // 可另外選模型(v1.29.0)
@@ -94,7 +94,7 @@ async function quickTr(m, from) {
   }
   let lang = src !== 'auto' ? langBase(src) : guess;
   const qs = qtSet(set, lang, src, dst, m.engine, m.terms, m.kind);
-  if (mixed || src !== 'auto') qs.llamaPrompt += `原文可能夾雜${lcLangName(dst)}的詞,夾雜的詞照用,其他部分全部翻譯。`;
+  if (mixed || src !== 'auto') qs.trPrompt += `原文可能夾雜${lcLangName(dst)}的詞,夾雜的詞照用,其他部分全部翻譯。`;
   // 只有漢字時分不出中文、日文:交給 Google 自己判斷;目標是中文時也不要當成中文
   if (src === 'auto' && guess === 'zh' && !mixed && (qs.engine === 'google' || langBase(dst) === 'zh')) lang = null;
   const seq = Symbol(), key = from + '|' + m.kind;
@@ -102,7 +102,7 @@ async function quickTr(m, from) {
   try {
     if (qs.engine === 'llama') {
       const r = await readyLlama(set, qs);
-      if (!r.ok && !set.llamaFallback) throw new Error(r.error);
+      if (!r.ok && !set.trFallback) throw new Error(r.error);
       if (qtLatest.get(key) !== seq) return { stale: true };
     }
     const hy3 = qs.engine === 'llama' && qs.llamaPreset === 'hymt' && HYMT3.test(qs.llamaModel || '');

@@ -19,7 +19,7 @@ function chatGuessLang(t) {
 function chatSet(set) {
   const engine = lcEngine(set.chatEngine, set);
   // 聊天室每則是不同人講的:不帶字幕上下文;校正模式改成一般翻譯
-  const cs = { ...set, engine, translate: true, __chat: true, llamaContext: 0, skipSameLang: true,
+  const cs = { ...set, engine, translate: true, __chat: true, trContext: 0, skipSameLang: true,
                llamaPreset: set.llamaPreset === 'correct' ? 'generic' : set.llamaPreset,
                apiPreset: set.apiPreset === 'correct' ? 'generic' : set.apiPreset };
   // 聊天室可另外選模型(v1.22.0)
@@ -99,7 +99,7 @@ async function chatTranslateCore(text, manual, fresh) {
     return { err: `Google 暫時限制請求,約 ${gtCooling()} 秒後恢復` };
   }
   if (cs.engine === 'llama') {
-    if (manual) { const r = await readyLlama(set, cs); if (!r.ok && !set.llamaFallback) return { err: r.error }; }
+    if (manual) { const r = await readyLlama(set, cs); if (!r.ok && !set.trFallback) return { err: r.error }; }
     else wakeLlama(set, cs);
   }
   // 同一引擎時讓字幕先翻(最多等 3 秒,避免字幕一直有暫定翻譯時聊天室完全停住)

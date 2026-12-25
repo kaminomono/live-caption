@@ -79,7 +79,7 @@ def test_cache(b):
     q = lambda: (b.reqs(), b.send(dict(type="chatTr", kind="comment", text="今日もいい天気ですね", manual=True)), len(b.reqs()))[2]
     eq([q(), q()], [1, 0], "第二次用快取")
     for k in (dict(fontSize=40), dict(qtBallPos={"a": [1, 2]}), dict(archiveDays=9)): b.set(**k); b.page.wait_for_timeout(80); eq(q(), 0, f"{k} 不應該清快取")
-    for k in (dict(llamaPrompt="x"), dict(targetLang="en"), dict(shortPhrases=False), dict(dict="x")): b.set(**k); b.page.wait_for_timeout(80); eq(q(), 1, f"{k} 應該清快取")
+    for k in (dict(trPrompt="x"), dict(targetLang="en"), dict(shortPhrases=False), dict(dict="x")): b.set(**k); b.page.wait_for_timeout(80); eq(q(), 1, f"{k} 應該清快取")
 
 
 def test_convert(b):

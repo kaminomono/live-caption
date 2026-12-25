@@ -43,7 +43,7 @@ def test_dicts_page(b):
     # 讓設定與模型清單立刻讀完(平常約 40 次才會有 1 次這麼快),這時後面的 dict-editor.js 還沒載入
     pg.add_init_script("""if (chrome.storage) {
       const get = chrome.storage.local.get.bind(chrome.storage.local), send = chrome.runtime.sendMessage.bind(chrome.runtime);
-      chrome.storage.local.get = (k, cb) => k && k.serverUrl && cb ? cb({ ...k }) : get(k, cb);
+      chrome.storage.local.get = (k, cb) => k && k.serverUrl && cb ? cb({ ...k, settingsVer: 2 }) : get(k, cb);
       chrome.runtime.sendMessage = m => m.type === 'modelCat' ? Promise.resolve({ ok: false }) : send(m);
     }""")
     pg.goto(b.base + "options.html#dicts"); pg.wait_for_timeout(300); b.check_errors()
