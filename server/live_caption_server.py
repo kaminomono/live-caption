@@ -12,7 +12,7 @@ FW_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "
 MODEL_DIR = os.path.join(FW_DIR, "models")
 DICT_DIR = os.path.join(FW_DIR, "dicts")
 CONFIG_PATH = os.path.join(HERE, "server_config.json")
-SERVER_VERSION = "1.12.0"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
+SERVER_VERSION = "1.13.0"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
 SR = 16000
 
 DEFAULT_CONFIG = {
@@ -1512,6 +1512,32 @@ CONN = {"n": 0, "idle_since": time.time()}
 STOP = None   # asyncio.Event,收到 shutdown 或閒置逾時時設定
 
 
+def model_op(m):
+    """設定頁燈號的按鈕(v1.13.0):先載入辨識模型、單獨載入 / 卸載人聲分離。在推論執行緒中呼叫,不會跟辨識同時進行"""
+    t = m.get("type")
+    if t == "sep_unload":
+        if vocal_sep is not None: vocal_sep.unload()
+        log("人聲分離模型已卸載")
+        return dict(type="model", ok=True, text="人聲分離已停止")
+    if t == "sep_load":
+        if vocal_sep is None:
+            return dict(type="model", ok=False, error=sep_status()["reason"])
+        if vocal_sep._SEP["obj"] is None: vocal_sep.unload()   # 上次失敗過也重新嘗試
+        s = vocal_sep.get(log)
+        return dict(type="model", ok=True, text=f"人聲分離已載入({s.device})") if s else dict(type="model", ok=False, error=vocal_sep.error())
+    if any(not s.closed for s in list(SESSIONS)):
+        return dict(type="model", ok=True, text=f"字幕進行中,使用 {MODEL['name']}")
+    name, info = m.get("model") or CFG["model"], m.get("model_info") if isinstance(m.get("model_info"), dict) else None
+    if model_info(name, info).get("ja") and m.get("language") != "ja":   # 跟開始字幕時相同:日文專用模型只用在日文
+        name, info = CFG["model"] if CFG["model"] not in JA_ONLY else "large-v3-turbo", None
+    try:
+        load_model(name, log, m.get("compute_type") or "auto", info)
+    except Exception as e:
+        log(f"模型載入失敗: {e}")
+        return dict(type="model", ok=False, error=f"模型載入失敗: {e}")
+    return dict(type="model", ok=True, text=f"辨識模型已載入({MODEL['name']} / {MODEL['device']})")
+
+
 async def handler(ws, path=None):
     if not origin_ok(ws):
         await ws.close(1008, "origin not allowed")
@@ -1621,6 +1647,10 @@ async def handle(ws, used):
                     pcm = np.concatenate([x for p in parts for x in (p, gap)][:-1]).astype(np.float32) / 32768.0
                     await send(ws, type="clip", ok=True, wav=base64.b64encode(wav_bytes(pcm)).decode("ascii"),
                                sec=round(len(pcm) / SR, 2), req=m.get("req"))
+            elif m.get("type") in ("model_load", "sep_load", "sep_unload"):
+                r = await loop.run_in_executor(EXEC, model_op, m)
+                r["req"] = m.get("req")
+                await send(ws, **r)
             elif m.get("type") == "shutdown":
                 log("收到關閉要求")
                 await send(ws, type="bye")

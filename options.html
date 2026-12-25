@@ -40,8 +40,16 @@
   nav { align-items: center; padding-right: 12px; }
   nav button.navlink { color: #aaa; }
   nav button.navlink:hover, nav button[data-page]:hover { color: #fff; }
-  #lights { display: flex; gap: 14px; margin-left: 20px; font-size: 12px; color: #bbb; }
-  #lights .lt { cursor: pointer; white-space: nowrap; } #lights .lt:hover { color: #fff; }
+  #lights { display: flex; gap: 14px; margin-left: 20px; padding-bottom: 5px; font-size: 12px; color: #bbb; }
+  #lights .lt { white-space: nowrap; text-align: center; } #lights .nm { cursor: pointer; } #lights .nm:hover { color: #fff; }
+  /* v2.1.0:每個燈號下面的啟動 / 重啟 / 停止 */
+  #lights .ops { display: flex; justify-content: center; gap: 3px; margin-top: 3px; }
+  #lights .ops button { display: flex; padding: 3px 5px; border: 1px solid #444; border-radius: 3px; background: #262626; color: #ddd; cursor: pointer; }
+  #lights .ops button:hover:enabled { background: #1565c0; border-color: #1565c0; color: #fff; } #lights .ops button:disabled { opacity: .3; cursor: default; }
+  #lights .ops svg { width: 10px; height: 10px; display: block; }
+  #lights .busy i { background: #fbc02d; box-shadow: none; animation: ltBusy .8s infinite alternate; } @keyframes ltBusy { to { opacity: .25; } }
+  #lightMsg { position: fixed; top: 72px; left: 50%; transform: translateX(-50%); max-width: 640px; padding: 6px 14px; border-radius: 4px; background: #37474f; font-size: 13px; z-index: 9; white-space: pre-line; }
+  #lightMsg:empty { display: none; } #lightMsg.bad { background: #b71c1c; }
   #lights i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; background: #616161; vertical-align: 0; }
   #lights i.g { background: #4caf50; box-shadow: 0 0 5px #4caf50; } #lights i.y { background: #fbc02d; } #lights i.r { background: #e53935; }
   #updWrap { margin-left: auto; position: relative; }
@@ -51,11 +59,11 @@
               border-radius: 6px; padding: 4px 14px 12px; box-shadow: 0 6px 20px #000a; }
   #updPanel.on { display: block; } #updPanel h2 { margin-top: 10px; } #updPanel .hint { margin-left: 0; }
   #updPanel .row > label:first-child { flex-basis: 90px; }
-  #toc { position: fixed; top: 64px; width: 170px; left: max(8px, calc(50% - 390px - 196px)); max-height: calc(100vh - 80px); overflow: auto; display: none; }
+  #toc { position: fixed; top: 76px; width: 170px; left: max(8px, calc(50% - 390px - 196px)); max-height: calc(100vh - 92px); overflow: auto; display: none; }
   #toc a { display: block; padding: 5px 10px; color: #999; text-decoration: none; font-size: 13px; border-left: 2px solid #333; }
   #toc a:hover { color: #fff; } #toc a.on { color: #fff; border-left-color: #42a5f5; background: #ffffff0a; }
   @media (min-width: 1150px) { body.general #toc { display: block; } }
-  #general h2 { scroll-margin-top: 60px; }
+  #general h2 { scroll-margin-top: 72px; }
 
   /* 修正字典 */
   #dicts { display: none; height: calc(100vh - 48px); padding: 0; }
@@ -98,7 +106,7 @@
   <button data-page="dicts">修正字典</button>
   <button id="navArchive" class="navlink" title="在新分頁開啟存檔瀏覽">存檔瀏覽 ↗</button>
   <button id="navTranslate" class="navlink" title="在新分頁開啟翻譯頁面">翻譯頁面 ↗</button>
-  <div id="lights" title="點一下跳到對應的設定"></div>
+  <div id="lights"></div>
   <div id="updWrap"><button id="updBadge" class="navlink">檢查更新…</button>
     <div id="updPanel">
 <h2>更新</h2>
@@ -115,6 +123,7 @@
     </div></div>
 </nav>
 <aside id="toc"></aside>
+<div id="lightMsg" role="status"></div>
 <div id="saved">已儲存</div>
 
 <!-- ==================== 一般設定 ==================== -->

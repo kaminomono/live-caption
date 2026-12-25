@@ -102,15 +102,18 @@ class FakeCaption:
     def __init__(self, port, version):
         from websockets.sync.server import serve
         self.conns, self.msgs, self.hang = 0, [], False
+        self.sep, self.away, self.off = None, 0, 0   # away:收到 shutdown 後幾秒內連不上(模擬關閉後重新啟動)
 
         def h(ws):
             self.conns += 1
+            if time.time() < self.off: return
             try:
-                ws.send(json.dumps(dict(type="hello", version=version, models=["haas-ja"], dicts=["測試"], cuda=False, loaded="")))
+                ws.send(json.dumps(dict(type="hello", version=version, models=["haas-ja"], dicts=["測試"], cuda=False, loaded="", **(dict(sep=self.sep) if self.sep else {}))))
                 for raw in ws:
                     if isinstance(raw, bytes): continue
                     m = json.loads(raw); self.msgs.append(m)
                     if self.hang: continue
+                    if m.get("type") == "shutdown": self.off = time.time() + self.away
                     t, r = m.get("type"), None
                     if t == "convert": r = dict(type="converted", ok=True, text="繁" + m["text"])
                     elif t == "clip": r = dict(type="clip", ok=True, wav="V0FW")

@@ -77,11 +77,8 @@ const CMD = {
   runUpdate: { run: () => nativeCmd({ cmd: 'run_update' }) },
   updateCheck: { run: m => checkUpdate(!!m.force) },
   serverStart: { run: () => ensureServer() },
-  serverShutdown: { run: async () => {
-    if (state.status === 'running' || state.status === 'connecting') await stop('字幕服務已關閉');
-    const set = await lcLoad();
-    return wsCommand(set.serverUrl, { type: 'shutdown' });
-  } },
+  serverShutdown: { run: () => shutdownServer() },
+  modelControl: { ready: true, fail: FAIL, run: m => modelControl(m) },   // 設定頁燈號的啟動 / 重啟 / 停止(v2.1.0)
   llamaStatus: { fail: FAIL, run: m => llamaStatus(!!m.force) },
   llamaStart: { run: m => m.slot ? llamaSlotStart(Number(m.slot)) : lcLoad().then(set => anyWanted(set) ? ensureAllLlama(set) : ensureLlama(set)) },
   llamaStop: { run: m => {

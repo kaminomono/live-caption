@@ -188,12 +188,62 @@ $('sepRecheck').onclick = () => { Srv.close(); probe(); };
 // ---------- 上方的模型燈號(v1.25.0):綠 = 已啟動、黃 = 載入中 / 會在開始字幕時載入、紅 = 沒有執行、灰 = 沒有使用 ----------
 const LIGHTS = [['asr', '辨識', '轉錄'], ['tr', '翻譯 AI', '翻譯'], ['step', '斷句 / 校正 AI', '斷句與校正'], ['sep', '人聲分離', '轉錄'],
                 ['chat', '聊天室翻譯', '聊天室']];
+// 燈號下面的按鈕(v2.1.0):圖案用 SVG,避免不同系統把 ▶ ■ 顯示成彩色表情符號
+const LIGHT_OPS = [['start', '啟動', 'M3 1.5v13l11-6.5z'],
+  ['restart', '重啟', 'M8 2a6 6 0 1 0 5.7 7.9l-1.9-.6A4 4 0 1 1 8 4c1.1 0 2.1.4 2.8 1.2L8.5 7.5H15V1l-2.8 2.8A6 6 0 0 0 8 2z'],
+  ['stop', '停止', 'M2.5 2.5h11v11h-11z']];
+const LIGHT_TIPS = { asrstart: ':啟動字幕服務並載入辨識模型', asrrestart: ':重新啟動整個字幕服務(包含人聲分離)', asrstop: ':關閉整個字幕服務(包含人聲分離),釋放記憶體',
+  sepstart: ':先載入模型(字幕服務沒執行時會一起啟動)', sepstop: ':只卸載人聲分離的模型,不影響辨識;字幕進行中需要分離時會再載入' };
 for (const [k, name, sec] of LIGHTS) {
   const sp = document.createElement('span'); sp.className = 'lt'; sp.id = 'lt_' + k;
-  sp.innerHTML = '<i></i>'; sp.append(name); sp.onclick = () => goSec(sec);
+  sp.innerHTML = '<span class="nm"><i></i></span><span class="ops"></span>';
+  const nm = sp.querySelector('.nm'); nm.append(name); nm.onclick = () => goSec(sec);
+  for (const [op, txt, d] of LIGHT_OPS) {
+    const b = document.createElement('button'); b.dataset.op = op; b.disabled = true;
+    b.title = txt + name + (LIGHT_TIPS[k + op] || ''); b.setAttribute('aria-label', txt + name);
+    b.innerHTML = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="${d}"/></svg>`;
+    b.onclick = () => lightOp(k, op, txt, name);
+    sp.querySelector('.ops').appendChild(b);
+  }
   $('lights').appendChild(sp);
 }
-function light(k, c, tip) { const e = $('lt_' + k); e.querySelector('i').className = c; e.title = tip; }
+// can:現在可以按的按鈕(s 啟動 / r 重啟 / x 停止);slots:這個燈號控制的 llama-server
+const lightSlots = {};
+function light(k, c, tip, can = '', slots = []) {
+  const e = $('lt_' + k);
+  if (e.classList.contains('busy')) return;   // 按鈕還在執行:完成後會重新查詢
+  lightSlots[k] = slots;
+  e.querySelector('i').className = c; e.querySelector('.nm').title = tip + '\n(點一下跳到對應的設定)';
+  for (const b of e.querySelectorAll('button')) b.disabled = !can.includes({ start: 's', restart: 'r', stop: 'x' }[b.dataset.op]);
+}
+// 有任何一個沒執行就能啟動,有任何一個在執行(含載入中)就能重啟 / 停止
+const isDown = s => !s.starting && s.health === 'down';
+const slotCan = ss => (ss.some(isDown) ? 's' : '') + (ss.some(s => !isDown(s)) ? 'rx' : '');
+let lightMsgT = null;
+function lightMsg(t, bad) {
+  clearTimeout(lightMsgT);
+  $('lightMsg').className = bad ? 'bad' : ''; $('lightMsg').textContent = t;
+  if (!/…$/.test(t)) lightMsgT = setTimeout(() => { $('lightMsg').textContent = ''; }, bad ? 12000 : 4000);
+}
+async function lightOp(k, op, txt, name) {
+  const slots = lightSlots[k] || [], e = $('lt_' + k);
+  if (op !== 'start') {
+    if (k === 'asr') {
+      const st = await chrome.runtime.sendMessage({ type: 'getState' }).catch(() => null);
+      if (st && (st.status === 'running' || st.status === 'connecting') && !confirm(`字幕正在進行中,${txt}辨識會停止字幕。要繼續嗎?`)) return;
+    }
+    const also = LIGHTS.filter(([q]) => q !== k && (lightSlots[q] || []).some(n => slots.includes(n))).map(x => x[1]);
+    if (also.length && !confirm(`「${also.join('、')}」也用同一個本機 AI,會一起${txt}。要繼續嗎?`)) return;
+  }
+  for (const b of e.querySelectorAll('button')) b.disabled = true;
+  e.classList.add('busy'); lightMsg(`${txt}${name}中…`);
+  if (k === 'asr' && op !== 'start') Srv.close();
+  const r = await chrome.runtime.sendMessage({ type: 'modelControl', target: k === 'asr' || k === 'sep' ? k : 'llama', op, slots })
+    .catch(x => ({ ok: false, error: x.message })) || { ok: false, error: '背景沒有回應' };
+  e.classList.remove('busy');
+  lightMsg(r.ok ? `${name}:${r.text || '已' + txt}` : `${name}${txt}失敗:${r.error || r.msg || '沒有說明原因'}`, !r.ok);
+  lightsPoll(); llamaPoll(true);
+}
 // 另開一條連線讀 hello(不影響設定頁原本的連線與選單)
 function srvPeek() {
   return new Promise(res => {
@@ -214,13 +264,16 @@ async function lightsPoll() {
     const [h, ls, ex] = await Promise.all([srvPeek(), chrome.runtime.sendMessage({ type: 'llamaStatus' }).catch(() => null),
                                            chrome.runtime.sendMessage({ type: 'extraLights' }).catch(() => null)]);
     // 聊天室翻譯(v1.25.1):由背景依設定判斷(v1.27.0 拿掉整理)
-    for (const k of ['chat']) light(k, ex && ex.ok && ex[k] ? ex[k].c : '', ex && ex.ok && ex[k] ? ex[k].t : '背景沒有回應');
+    for (const k of ['chat']) {
+      const x = ex && ex.ok && ex[k];
+      light(k, x ? x.c : '', x ? x.t : '背景沒有回應', x && x.slot ? slotCan([x]) : '', x && x.slot ? [x.slot] : []);
+    }
     // 閒置斷線後,「執行中 / 未執行」跟著燈號的查詢結果更新(v1.31.2)
     if (!(Srv.ws && Srv.ws.readyState === 1) && !Srv.connecting && !/^啟動中/.test($('srvState').textContent)) { srvState(!!h, h); sepState(!!h, h); }
     // 辨識:字幕服務 + 辨識模型
-    if (!h) light('asr', 'r', '字幕服務沒有執行');
-    else if (h.loaded) light('asr', 'g', `辨識模型已載入:${h.loaded}` + (h.speech_id ? `(${h.speech_id})` : ''));
-    else light('asr', 'y', '字幕服務執行中;辨識模型會在開始字幕時載入');
+    if (!h) light('asr', 'r', '字幕服務沒有執行', 's');
+    else if (h.loaded) light('asr', 'g', `辨識模型已載入:${h.loaded}` + (h.speech_id ? `(${h.speech_id})` : ''), 'rx');
+    else light('asr', 'y', '字幕服務執行中;辨識模型會在開始字幕時載入', 'srx');
     // 翻譯 AI / 斷句・校正 AI:本機 AI(llama-server)
     const slots = (ls && ls.ok && ls.slots) || [];
     const s1 = slots.find(x => x.slot === 1);
@@ -228,20 +281,20 @@ async function lightsPoll() {
     const ss = slots.filter(x => x.slot > 1 && (x.fns || []).some(k => k === 'seg' || k === 'fix' || k === 'recheck'));
     const rank = { r: 3, y: 2, g: 1 }, s2 = ss.sort((a, b) => (rank[slotLight(b)[0]] || 0) - (rank[slotLight(a)[0]] || 0))[0];
     if (!$('translate').checked || $('engine').value !== 'llama') light('tr', '', '不是用本機 AI 翻譯' + ($('translate').checked ? `(目前:${$('engine').selectedOptions[0]?.textContent || $('engine').value})` : '(翻譯關閉)'));
-    else { const [c, t] = slotLight(s1); light('tr', c, `翻譯用的本機 AI:${t}` + (s1 ? `(連接埠 ${s1.port})` : '')); }
-    if (s2) { const [c, t] = slotLight(s2); light('step', c, ss.map(x => `${fnNames(x.fns)}:${slotLight(x)[1]}(連接埠 ${x.port})`).join('\n')); }
+    else { const [c, t] = slotLight(s1); light('tr', c, `翻譯用的本機 AI:${t}` + (s1 ? `(連接埠 ${s1.port})` : ''), s1 ? slotCan([s1]) : '', s1 ? [1] : []); }
+    if (s2) { const [c, t] = slotLight(s2); light('step', c, ss.map(x => `${fnNames(x.fns)}:${slotLight(x)[1]}(連接埠 ${x.port})`).join('\n'), slotCan(ss), ss.map(x => x.slot)); }
     else {
       const used = ($('segMode').value === 'ai' && $('segAi').value === 'llama') || ($('fixMode').value === 'ai' && $('fixAi').value === 'llama');
-      light('step', used ? slotLight(s1)[0] : '', used ? `跟翻譯共用同一個本機 AI(${slotLight(s1)[1]})` : '沒有用本機 AI 斷句 / 校正');
+      light('step', used ? slotLight(s1)[0] : '', used ? `跟翻譯共用同一個本機 AI(${slotLight(s1)[1]})` : '沒有用本機 AI 斷句 / 校正', used && s1 ? slotCan([s1]) : '', used && s1 ? [1] : []);
     }
     // 人聲分離
     const sm = $('sepMode').value;
-    if (sm === 'off') light('sep', '', '人聲分離關閉');
-    else if (!h) light('sep', 'r', '字幕服務沒有執行,無法確認');
+    if (sm === 'off') light('sep', '', '人聲分離關閉', h && h.sep && h.sep.device ? 'x' : '');
+    else if (!h) light('sep', 'r', '字幕服務沒有執行,無法確認', 's');
     else if (!h.sep || !h.sep.installed) light('sep', 'r', '未安裝' + (h.sep && h.sep.reason ? ':' + h.sep.reason : ''));
-    else if (h.sep.error) light('sep', 'r', h.sep.error);
-    else if (h.sep.device) light('sep', 'g', `模型已載入(${h.sep.device})`);
-    else light('sep', 'y', '已安裝;模型會在第一次需要分離時載入');
+    else if (h.sep.error) light('sep', 'r', h.sep.error, 's');
+    else if (h.sep.device) light('sep', 'g', `模型已載入(${h.sep.device})`, 'rx');
+    else light('sep', 'y', '已安裝;模型會在第一次需要分離時載入', 's');
   }
   lightT = setTimeout(lightsPoll, 6000);
 }

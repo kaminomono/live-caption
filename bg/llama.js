@@ -174,6 +174,7 @@ async function extraLights() {
         : h === 'loading' ? { c: 'y', t: `聊天室用的本機 AI 載入中(連接埠 ${port})` }
         : ours && set.llamaAutoStart ? { c: 'y', t: `聊天室用的本機 AI 未執行(連接埠 ${port});翻譯聊天室時會自動啟動` }
         : { c: 'r', t: `聊天室用的本機 AI 未執行(連接埠 ${port})` };
+      Object.assign(out.chat, { health: h, slot: cs.slot > 1 ? cs.slot : ours ? 1 : 0 });   // 0 = 自訂位址,不能由這裡啟動
     }
   }
   return { ok: true, ...out };

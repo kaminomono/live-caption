@@ -64,6 +64,42 @@ def test_update_notice(b):
     eq([shown(*O, 2, v(2)), shown(*P, 2, v(2))], [([1, 2], True, True), ([], False, False)], "略過的版本"); eq([shown(*O, 3, v(2)), shown(*P, 3, v(2))], [([1, 2, 3], True, False), ([1, 2, 3], False, False)], "比略過的更新")
 
 
+def test_light_buttons(b):
+    """燈號下面的啟動、重啟、停止:各自控制自己的模型;共用的先確認;沒有用本機 AI 的不能按;失敗會顯示原因"""
+    f = b.caption(); f.away = 1.5
+    # 假的 llama-server:有啟動過的連接埠才有回應;__t.alien 的不是擴充功能啟動的,關不掉
+    b.js("""() => { const T = __t, fe = self.fetch, na = chrome.runtime.sendNativeMessage; T.up = {}; T.alien = 0;
+      self.fetch = (u, o) => { const m = /127.0.0.1:(\\d+)\\/(health|v1\\/models)$/.exec(String(u)); return m && !T.up[m[1]] ? Promise.reject(new TypeError('down')) : fe(u, o); };
+      chrome.runtime.sendNativeMessage = (h, m, cb) => { if (m.cmd === 'llama_start') T.up[m.port] = 1; if (m.cmd === 'llama_stop' && m.port !== T.alien) delete T.up[m.port]; return na(h, m, cb); }; }""")
+    b.set(engine="llama", translate=True, llamaAutoStart=True, llamaLaunch="builtin", llamaModelDir="E:\\m", llamaModelFile="a.gguf", llamaStepFile="b.gguf", segMode="ai", segAi="llama", chatTr=True, chatEngine="llama", chatLlamaSrc="same", sepMode="auto", model="large-v3")
+    pg = b.open("options.html"); asked = []; answer = [True]
+    pg.on("dialog", lambda d: (asked.append(d.message), d.accept() if answer[0] else d.dismiss()))
+    P, Q = b.llama, b.llama + 1
+    can = lambda k: pg.evaluate("k => [...document.querySelectorAll('#lt_' + k + ' button')].filter(x => !x.disabled).map(x => x.dataset.op).join(' ')", k)
+    wait = lambda k, v: until(lambda: pg.wait_for_timeout(50) or can(k) == v, f"{k} 可以按的是「{v}」(現在「{can(k)}」)", 20)
+    def press(k, op):
+        b.native(); f.msgs.clear(); asked.clear(); y = pg.evaluate("scrollY"); pg.click(f"#lt_{k} button[data-op={op}]")
+        until(lambda: pg.wait_for_timeout(50) or not pg.evaluate("k => document.getElementById('lt_' + k).classList.contains('busy')", k), f"{k} {op} 完成", 25)
+        eq(pg.evaluate("scrollY"), y, "按按鈕不應該跳到設定"); return [(m["cmd"], m["port"]) for m in b.native() if m["cmd"] in ("llama_start", "llama_stop")]
+    eq(pg.evaluate("[...document.querySelectorAll('#lights .lt')].map(x => x.querySelectorAll('button').length)"), [3] * 5, "每個燈號三個按鈕")
+    for k in ("tr", "step", "chat"): wait(k, "start")
+    eq(press("step", "start"), [("llama_start", Q)], "只啟動斷句 / 校正的"); wait("step", "restart stop"); wait("tr", "start")
+    eq(press("tr", "start"), [("llama_start", P)]); wait("tr", "restart stop"); wait("chat", "restart stop")
+    eq(press("tr", "restart"), [("llama_stop", P), ("llama_start", P)]); ok(len(asked) == 1 and "聊天室翻譯" in asked[0], f"共用的先確認 {asked}")
+    answer[0] = False; eq(press("chat", "stop"), [], "取消就不關"); answer[0] = True
+    eq(press("step", "stop"), [("llama_stop", Q)]); eq(asked, [], "沒有共用不用確認"); wait("step", "start")
+    b.js("p => { __t.alien = p; }", P); press("tr", "stop"); ok("不是" in pg.inner_text("#lightMsg"), "關不掉要說明:" + pg.inner_text("#lightMsg"))
+    # 辨識 / 人聲分離:同一個字幕服務,人聲分離不影響辨識
+    T = lambda: [m["type"] for m in f.msgs]
+    wait("asr", "start restart stop"); press("asr", "start"); eq(T(), ["model_load"]); eq([f.msgs[0][k] for k in ("model", "language")], ["large-v3", "ja"], "載入設定選的模型")
+    press("asr", "restart"); eq(T(), ["shutdown", "model_load"]); press("asr", "stop"); eq(T(), ["shutdown"])
+    f.sep = dict(installed=True, device="GPU", count=0, last=0); wait("sep", "restart stop"); press("sep", "stop"); eq(T(), ["sep_unload"]); press("sep", "restart"); eq(T(), ["sep_unload", "sep_load"])
+    f.sep = dict(installed=False, reason="沒裝"); wait("sep", "")
+    b.set(engine="google", chatTr=False, segMode="rule", fixMode="rule", sepMode="off"); f.sep = dict(installed=True, device=None); pg.reload()
+    for k in ("tr", "step", "chat", "sep"): wait(k, "")
+    b.check_errors()
+
+
 def test_overlay(b):
     """字幕框:顯示、即時套用樣式、拖曳後記住位置、停止後消失"""
     pg = b.site("https://lc-test.example/", FORM); t = b.tab(pg); b.js("t => setState({ tabId: t, status: 'running', mode: 'audio' })", t)

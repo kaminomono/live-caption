@@ -3,7 +3,7 @@
 //       → 服務回傳 partial/final → 這裡負責翻譯、保存歷史、轉發給內容腳本與側邊面板
 // 各主題的程式在 bg/(v1.32.0 拆出),全部共用同一個全域範圍;這個檔案只放共用狀態、字幕服務啟動與快捷鍵
 importScripts('defaults.js', 'glossary-data.js',
-  'bg/llama.js', 'bg/glossary.js', 'bg/engines.js', 'bg/history.js', 'bg/steps.js', 'bg/chat.js', 'bg/qt.js', 'bg/capture.js', 'bg/update.js', 'bg/messages.js');
+  'bg/llama.js', 'bg/glossary.js', 'bg/engines.js', 'bg/history.js', 'bg/steps.js', 'bg/chat.js', 'bg/qt.js', 'bg/capture.js', 'bg/update.js', 'bg/control.js', 'bg/messages.js');
 
 // 內建啟動本機 AI 時,翻譯、斷句、校正請求的模型名稱一律用「啟動時載入的模型」(設定頁會藏起上面的「模型」)
 const lcLoadRaw = lcLoad;
@@ -74,7 +74,7 @@ function broadcast(msg) {
 
 // ---------- 字幕服務(Native Messaging 啟動器) ----------
 const NATIVE_HOST = 'com.livecaption.server';
-const SERVER_VERSION = '1.12.0';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
+const SERVER_VERSION = '1.13.0';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
 
 // 啟動器沒有回應時最多等 60 秒(存檔搜尋、讀取可能在 NAS 上,等 180 秒),避免後面的動作一直卡住(v1.31.1)
 function nativeCmd(msg) {

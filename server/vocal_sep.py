@@ -144,6 +144,13 @@ def get(log=print):
     return _SEP["obj"]
 
 
+def unload():
+    """卸載模型、釋放記憶體;也清掉上次失敗的原因,下次 get 會重新載入"""
+    import gc
+    _SEP["obj"] = _SEP["err"] = None
+    gc.collect()
+
+
 def error():
     return _SEP["err"]
 
