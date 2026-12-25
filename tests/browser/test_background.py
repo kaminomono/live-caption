@@ -27,6 +27,7 @@ def test_access(b):
     ok("不允許" in send("{from:'offscreen',type:'ended',text:'x'}"), "冒充 offscreen 應該擋下"); eq(b.native(), [], "啟動器不應該被呼叫")
     c = send("{type:'cfgGet'}"); ok("secret" not in c and '"fontSize":31' in c, "只給顯示用的設定")
     send("{type:'cfgSet',c:{llamaCmd:'calc',overlay:'x',floatRect:{x:1},pipW:500}}"); eq(b.get("llamaCmd", "overlay", "floatRect", "pipW"), dict(pipW=500), "只能改允許的項目")
+    eq(sorted(b.js("Object.keys(CMD).filter(k => CMD[k].page)")), sorted("cfgGet cfgSet contentHello ccTranslate ccNavigate chatTabGet chatTabSet chatTr qt qtTabGet qtTabSet qtLoading qtOpenPage qtBallSet".split()), "網頁裡的程式能用的指令(新增時要確認不會洩漏金鑰、啟動程式或讀寫檔案)")
     eq(b.send(dict(type="nativeCmd", msg=dict(cmd="gpu_info")))["ok"], True, "擴充功能頁面可以使用"); eq([m["cmd"] for m in b.native()], ["gpu_info"])
 
 

@@ -95,12 +95,12 @@ $('engine').addEventListener('change', chatGoogleHint);
 // ---------- 聊天室另外選模型(v1.22.0):依實際使用的引擎顯示對應欄位 ----------
 function chatModelShow() {
   const ce = $('chatEngine').value;
-  const eng = ce === 'same' ? ($('translate').checked ? $('engine').value : 'google') : ce;
+  const cur = { translate: $('translate').checked, engine: $('engine').value }, eng = lcEngine(ce, cur);
   $('chatLlamaRow').style.display = eng === 'llama' ? '' : 'none';
   $('chatLlamaCustom').style.display = eng === 'llama' && $('chatLlamaSrc').value === 'custom' ? '' : 'none';
   $('chatApiRow').style.display = eng === 'api' ? '' : 'none';
   const qe = $('qtEngine').value;
-  $('qtLlamaRow').style.display = (qe === 'same' ? ($('translate').checked ? $('engine').value : 'google') : qe) === 'llama' ? '' : 'none';
+  $('qtLlamaRow').style.display = lcEngine(qe, cur) === 'llama' ? '' : 'none';
   useShow();
 }
 for (const id of ['chatEngine', 'chatLlamaSrc', 'qtEngine', 'qtLlamaSrc', 'llamaAutoStart', 'engine', 'translate', 'llamaLaunch', 'llamaStepFile', 'llamaModelFile',
@@ -129,7 +129,7 @@ function useShow() {
   };
   const NAME = { google: 'Google 翻譯', llama: '本機 AI', api: '雲端 AI API', deepl: 'DeepL' };
   for (const [k, engId, engUse, srcId, use] of [['chat', 'chatEngine', 'chatEngUse', 'chatLlamaSrc', 'chatLlamaHint'], ['qt', 'qtEngine', 'qtEngUse', 'qtLlamaSrc', 'qtLlamaHint']]) {
-    const same = set[engId] === 'same', eng = same ? (set.translate ? set.engine : 'google') : set[engId];
+    const same = set[engId] === 'same', eng = lcEngine(set[engId], set);
     put(engUse, `實際使用:${NAME[eng] || eng}` + (same && !set.translate ? '(上方的翻譯沒有開啟)' : '')
       + (eng === 'llama' ? ';用哪個模型依下一列「本機 AI 模型」' : eng === 'api' ? (k === 'chat' ? ';金鑰沿用上方「翻譯」' : ';金鑰、模型沿用上方「翻譯」') : eng === 'deepl' ? ';金鑰沿用上方「翻譯」' : ''));
     const v = set[srcId];
@@ -284,11 +284,10 @@ $('updNow').onclick = async () => {
 };
 // 更新內容(目前版本之後)與略過狀態
 const LV = { important: '重要', normal: '一般', minor: '可略過' };
+const newer = (a, b) => lcVerCmp(a, b) > 0;
 function updShow() {
   chrome.storage.local.get(['updateInfo', 'updateSkip'], o => {
     const cur = chrome.runtime.getManifest().version, info = o.updateInfo || {};
-    const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number);
-      for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; } return false; };
     const box = $('updNotesOpt');
     box.textContent = '';
     for (const v of (info.notes || []).filter(v => newer(v.version, cur))) {
@@ -332,11 +331,7 @@ let speechVer;          // speech.cpp 版本:undefined 還沒查到 / null 沒�
 let lastReady = [];
 const catEntry = n => CAT.asr.find(e => e.name === n) || {};
 const modelNames = (extra = []) => [...new Set([...CAT.asr.map(e => e.name), ...extra])];
-function verGe(a, b) {
-  const x = String(a).split('.').map(Number), y = String(b || '0').split('.').map(Number);
-  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
-  return true;
-}
+const verGe = (a, b) => lcVerCmp(a, b || '0') >= 0;
 function labelModels(ready = lastReady) {
   lastReady = ready;
   [...$('model').options].forEach(o => {
@@ -417,7 +412,7 @@ chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.
 $('llamaModels').onclick = async () => {
   const msg = $('testMsg'); msg.className = 'msg'; msg.textContent = '讀取模型清單中…';
   try {
-    const r = await fetch($('llamaUrl').value.replace(/\/+$/, '') + '/v1/models', { signal: AbortSignal.timeout(8000) });
+    const r = await fetch(lcTrimUrl($('llamaUrl').value) + '/v1/models', { signal: AbortSignal.timeout(8000) });
     const j = await r.json();
     const ids = (j.data || j.models || []).map(m => m.id || m.name || m.model).filter(Boolean);
     setOptions($('llamaModel'), ids, $('llamaModel').value, true);
@@ -497,7 +492,7 @@ $('llamaKind').addEventListener('change', () => {
   $('llamaUrl').dispatchEvent(new Event('change'));
 });
 function llamaKindShow() {
-  const u = $('llamaUrl').value.trim().replace(/\/+$/, '').replace(/\/v1$/, '').replace('localhost', '127.0.0.1');
+  const u = lcTrimUrl($('llamaUrl').value.trim()).replace(/\/v1$/, '').replace('localhost', '127.0.0.1');
   $('llamaKind').value = [...$('llamaKind').options].some(o => o.value === u) ? u : '';
 }
 $('llamaUrl').addEventListener('input', llamaKindShow);
@@ -705,7 +700,11 @@ $('llamaDl').onclick = async () => {
   speechCheck();
   $('apiService').value = [...$('apiService').options].some(o => o.value === set.apiBase) ? set.apiBase : '';
   showEngine();
-  if (location.hash === '#dicts') showPage('dicts');
+  // 直接開字典頁:字典編輯器(dict-editor.js)排在後面載入,設定很快讀完時還沒準備好,等頁面的程式都載入完再切換
+  if (location.hash === '#dicts') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => showPage('dicts'));
+    else showPage('dicts');
+  }
   probe();
   llamaPoll(true);
 })();
@@ -723,10 +722,10 @@ const ownStepFile = () => { const f = $('llamaStepFile').value; return f && f !=
 const ownFile = k => $(k + 'File').value || $('llamaStepFile').value || $('llamaModelFile').value;
 function stepKey(ai, model, url, k) {
   // 實際會用到的 AI 與模型(空白 = 跟翻譯相同)
-  if (ai === 'llama' && llamaOwn()) return k && ownFile(k) !== $('llamaModelFile').value ? 'llama|file|' + ownFile(k) : 'llama|' + $('llamaUrl').value.replace(/\/+$/, '') + '|' + llamaModelNow();
-  if (ai === 'llama') return 'llama|' + ((url || '').trim() || $('llamaUrl').value).replace(/\/+$/, '') + '|' + ((model || '').trim() || llamaModelNow());
-  const p = $('apiProvider').value, cur = { openai: $('apiModelOpenai').value, claude: $('apiModelClaude').value, gemini: $('apiModelGemini').value }[p] || '';
-  return 'api|' + p + '|' + ((model || '').trim() || cur);
+  if (ai === 'llama' && llamaOwn()) return k && ownFile(k) !== $('llamaModelFile').value ? 'llama|file|' + ownFile(k) : lcAiKey('llama', $('llamaUrl').value, llamaModelNow());
+  if (ai === 'llama') return lcAiKey(ai, (url || '').trim() || $('llamaUrl').value, (model || '').trim() || llamaModelNow());
+  const p = $('apiProvider').value;
+  return lcAiKey('api', p, (model || '').trim() || $(lcApiModelKey(p)).value);
 }
 function stepShow() {
   const seg = $('segMode').value, fix = $('fixMode').value, eng = $('engine').value;
@@ -753,7 +752,7 @@ function stepShow() {
   const msgs = [];
   const preset = eng === 'api' ? $('apiPreset').value : $('llamaPreset').value;
   const general = preset === 'generic' || preset === 'correct';
-  const trKey = eng === 'llama' ? 'llama|' + $('llamaUrl').value.replace(/\/+$/, '') + '|' + llamaModelNow()
+  const trKey = eng === 'llama' ? lcAiKey('llama', $('llamaUrl').value, llamaModelNow())
     : eng === 'api' ? stepKey(eng, '', '') : eng;
   const segKey = seg === 'ai' ? stepKey($('segAi').value, $('segModel').value, $('segUrl').value, 'seg') : '';
   const fixKey = fix === 'ai' ? stepKey($('fixAi').value, $('fixModel').value, $('fixUrl').value, 'fix') : '';
@@ -769,7 +768,7 @@ function stepShow() {
   if (segKey && segKey === trKey && general && (!fixKey || fixKey === segKey)) msgs.push('斷句' + (fixKey ? '、校正' : '') + '與翻譯用同一個通用模型:全部合併成一次呼叫。');
   else if (fixKey && fixKey === trKey && general) msgs.push('校正與翻譯用同一個通用模型:合併成一次呼叫(校正+翻譯)。');
   // 同一個本機 AI 位址換不同模型:llama-server router 一次只載入一個模型時會一直切換
-  const lu = $('llamaUrl').value.replace(/\/+$/, '');
+  const lu = lcTrimUrl($('llamaUrl').value);
   for (const k of [segKey, fixKey]) {
     if (k.startsWith('llama|' + lu + '|') && eng === 'llama' && k !== trKey) {
       msgs.push('⚠ 同一個本機 AI 位址要用兩個不同的模型:llama-server router 模式若一次只載入一個模型(--models-max 1)會一直切換、非常慢;'
@@ -798,7 +797,7 @@ document.querySelectorAll('.stepList').forEach(b => b.onclick = async () => {
   let ids = [];
   try {
     if (ai === 'llama') {
-      const base = ($(step + 'Url').value.trim() || $('llamaUrl').value).replace(/\/+$/, '');
+      const base = lcTrimUrl($(step + 'Url').value.trim() || $('llamaUrl').value);
       const j = await (await fetch(base + '/v1/models', { signal: AbortSignal.timeout(8000) })).json();
       ids = (j.data || j.models || []).map(m => m.id || m.name || m.model).filter(Boolean);
     } else {

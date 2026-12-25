@@ -173,6 +173,24 @@ function lcMixed(text, base) {
   return '';
 }
 
+// ---------- 共用的小函式(v1.32.0 集中到這裡;以前背景、設定頁、選單各有一份) ----------
+// 版本比較:a 較新 1、較舊 -1、相同 0(1.12.10 比 1.12.9 新)
+function lcVerCmp(a, b) {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] || 0) - (y[i] || 0);
+    if (d) return d > 0 ? 1 : -1;
+  }
+  return 0;
+}
+// 引擎選單選「跟翻譯相同」(same)時實際用的引擎;沒開翻譯時用 Google
+const lcEngine = (pick, set) => pick === 'same' ? (set.translate ? set.engine : 'google') : pick;
+// 雲端 AI API:這個服務的模型名稱存在哪個設定
+const lcApiModelKey = provider => ({ claude: 'apiModelClaude', gemini: 'apiModelGemini' })[provider] || 'apiModelOpenai';
+const lcTrimUrl = url => url.replace(/\/+$/, '');   // 去掉網址最後的斜線
+// 判斷兩個步驟是不是同一個 AI、同一個模型用的代號;where = 本機 AI 的位址 / 雲端 API 的服務
+const lcAiKey = (ai, where, model) => ai === 'llama' ? 'llama|' + lcTrimUrl(where) + '|' + model : 'api|' + where + '|' + model;
+
 const lcSrcFile = v => String(v || '').startsWith('file:') ? String(v).slice(5) : '';
 // 內建啟動時,每個功能用哪個模型、在哪個 llama-server(v1.29.0)
 //   同一個模型檔共用一個;slot 1 翻譯、2 斷句 / 校正用的模型、3 名詞搜尋、4~8 其他功能另外選的模型;連接埠 = 翻譯的 + slot - 1
@@ -180,11 +198,10 @@ const lcSrcFile = v => String(v || '').startsWith('file:') ? String(v).slice(5) 
 const LC_LLAMA_FN = { tr: '翻譯', seg: '斷句', fix: '校正', recheck: '聽音重新辨識', chat: '聊天室 / 留言翻譯', qt: '輸入 / 選取翻譯' };
 function lcLlamaPlan(set) {
   const tr = set.llamaModelFile || '', step = set.llamaStepFile || tr;
-  const eng = v => v === 'same' ? (set.translate ? set.engine : 'google') : v;
   const on = {
     tr: !!set.translate && set.engine === 'llama',
     seg: set.segMode === 'ai' && set.segAi === 'llama', fix: set.fixMode === 'ai' && set.fixAi === 'llama', recheck: set.recheckMode === 'llama',
-    chat: !!(set.chatTr || set.commentTr || set.postTr) && eng(set.chatEngine) === 'llama' && set.chatLlamaSrc !== 'custom', qt: eng(set.qtEngine) === 'llama'
+    chat: !!(set.chatTr || set.commentTr || set.postTr) && lcEngine(set.chatEngine, set) === 'llama' && set.chatLlamaSrc !== 'custom', qt: lcEngine(set.qtEngine, set) === 'llama'
   };
   const src = v => lcSrcFile(v) || (v === 'step' ? step : tr);
   const file = { tr, seg: set.segFile || step, fix: set.fixFile || step, recheck: set.recheckFile || step, chat: src(set.chatLlamaSrc), qt: src(set.qtLlamaSrc) };

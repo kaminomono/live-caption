@@ -39,6 +39,7 @@ def test_dict():
 def test_idle():
     """閒置關閉:只來看狀態的連線不算使用,有送指令的才算"""
     from websockets.sync.client import connect
+    from websockets.exceptions import InvalidStatus
     def run(use):
         port = free_ports(); d, env = caption_server_dir(port)
         with open(os.path.join(d, "out.txt"), "w") as o:
@@ -50,6 +51,9 @@ def test_idle():
                     if use: w.send(json.dumps(dict(type="convert", text="a", req=1))); w.recv(timeout=3)
                 return True
             except OSError: return False
+            except InvalidStatus as e:
+                if e.response.status_code == 503: return False   # 服務正在關閉的瞬間會回 503,等於連不上;其他代碼仍算失敗
+                raise
         try:
             until(hit, "字幕服務啟動:" + open(os.path.join(d, "out.txt"), encoding="utf-8", errors="replace").read()[-300:], 20); t = time.time()
             while time.time() - t < 18 and p.poll() is None: hit(); time.sleep(2)

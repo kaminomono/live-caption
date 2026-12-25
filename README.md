@@ -1,4 +1,4 @@
-# 直播即時字幕（live-caption）v1.31.3
+# 直播即時字幕（live-caption）v1.32.0
 
 Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取瀏覽器分頁的聲音，交給本機的 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 即時轉成文字，再用 Google 翻譯、本機 llama-server、雲端 AI API 或 DeepL 翻譯成**雙語字幕**，顯示在網頁內懸浮框或獨立懸浮視窗，並在側邊面板保留整場紀錄。YouTube、ツイキャス（TwitCasting）、Twitch 或任何有聲音的分頁都能用；另外也能翻譯直播聊天室與影片留言。
 
@@ -134,7 +134,8 @@ v1.19.0 起，新版本提示與 `更新.bat` 只看**已發布的 Release**，`
 ## 專案結構
 
 ```
-├─ manifest.json / background.js   主程式（擷取控制、服務啟動、翻譯、歷史）
+├─ manifest.json / background.js   主程式（載入 bg/、共用狀態、字幕服務啟動、快捷鍵）
+├─ bg/                             背景程式，依主題分檔（擷取、翻譯引擎、術語、斷句校正、本機 AI、聊天室、輸入翻譯、存檔、更新、訊息）
 ├─ offscreen.html / offscreen.js   擷取分頁音訊並傳給服務
 ├─ pcm-worklet.js                  降頻為 16kHz 單聲道
 ├─ content.js / content.css        字幕懸浮框 / 獨立懸浮視窗

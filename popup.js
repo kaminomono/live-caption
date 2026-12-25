@@ -165,11 +165,7 @@ $('panelWin').onclick = () => chrome.runtime.sendMessage({ type: 'openHistory', 
 $('options').onclick = () => chrome.runtime.openOptionsPage();
 
 // ---------- 新版本提示 ----------
-function verNewer(a, b) {
-  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
-  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
-  return false;
-}
+const verNewer = (a, b) => lcVerCmp(a, b) > 0;
 // 列出目前版本之後的更新內容;略過的版本不提示,有更新的版本時才再提示(內容仍從目前版本列起)
 // 重要程度:有「重要」→ 橘色;全部「可略過」→ 灰色、預設收起內容
 const LV = { important: '重要', normal: '一般', minor: '可略過' };

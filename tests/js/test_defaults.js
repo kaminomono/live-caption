@@ -1,6 +1,9 @@
 // defaults.js:混合語言判斷、模型與連接埠分配
 const { load, eq } = require('./util');
-const { LC_DEFAULTS, lcMixed, lcLlamaPlan, lcLlamaOwn, lcLlamaModelName } = load(['defaults.js'], ['LC_DEFAULTS', 'lcMixed', 'lcLlamaPlan', 'lcLlamaOwn', 'lcLlamaModelName']);
+const { LC_DEFAULTS, lcMixed, lcLlamaPlan, lcLlamaOwn, lcLlamaModelName, lcVerCmp, lcEngine, lcApiModelKey, lcAiKey } = load(['defaults.js'], ['LC_DEFAULTS', 'lcMixed', 'lcLlamaPlan', 'lcLlamaOwn', 'lcLlamaModelName', 'lcVerCmp', 'lcEngine', 'lcApiModelKey', 'lcAiKey']);
+eq([['1.12.10', '1.12.9'], ['1.2', '1.2.0'], ['1.31.3', '1.32.0'], ['2', '1.99.99'], [undefined, '0']].map(v => lcVerCmp(...v)), [1, 0, -1, 1, 0], '版本比較');
+eq([lcEngine('same', { translate: true, engine: 'llama' }), lcEngine('same', { translate: false, engine: 'llama' }), lcEngine('api', { translate: false })], ['llama', 'google', 'api'], '跟翻譯相同');
+eq([['openai', 'claude', 'gemini', ''].map(lcApiModelKey), lcAiKey('llama', 'http://a:1//', 'm') === lcAiKey('llama', 'http://a:1', 'm'), lcAiKey('api', 'claude', 'm')], [['apiModelOpenai', 'apiModelClaude', 'apiModelGemini', 'apiModelOpenai'], true, 'api|claude|m'], '模型設定與代號');
 for (const [t, base, want] of [['ロゼッタ賣完了，我沒有買到', 'ja', 'zh'], ['ぺこら今天好可愛', 'ja', 'zh'], ['今日は楽しかった', 'ja', ''], ['配信おつかれさまでした', 'ja', ''],
   ['我今天看了ぺこら的直播', 'zh', ''], ['I really like this game ね', 'ja', '?'], ['안녕하세요 여러분 ね', 'ja', 'ko'], ['今天天氣很好', 'zh', '']]) eq(lcMixed(t, base), want, t);
 const S = o => ({ ...LC_DEFAULTS, translate: true, engine: 'llama', llamaAutoStart: true, llamaLaunch: 'builtin', llamaModelFile: 'tr.gguf', ...o });

@@ -36,6 +36,6 @@ Chrome / Edge / Brave 擴充功能（Manifest V3）加上 Windows 本機字幕�
 
 - `.bat`、`update.ps1` 要保持 CRLF
 - manifest 的 `key` 不能改
-- 網頁裡的程式（content script）讀不到 `chrome.storage.local`，要用 `cfgGet` / `cfgSet` 訊息；新增指令要加進 `PAGE_MSG`，新增給網頁用的設定要加進 `CFG_PAGE`
+- 網頁裡的程式（content script）讀不到 `chrome.storage.local`，要用 `cfgGet` / `cfgSet` 訊息；新增指令要加進 `bg/messages.js` 的 `CMD`，網頁裡的程式要用的才標 `page: true`（`test_access` 的清單要一起改）；新增給網頁用的設定要加進 `CFG_PAGE`
 - 不要關閉或重啟使用者正在執行的字幕服務、llama-server、FWhisperGUI；測試不需要它們
 - `server/history`、`server/*.log`、`server/suggest.json` 是使用者的個人資料，不要提交

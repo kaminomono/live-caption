@@ -1,4 +1,4 @@
-直播即時字幕 v1.31.3  使用說明
+直播即時字幕 v1.32.0  使用說明
 ================================================
 
 一、這是什麼
@@ -626,7 +626,10 @@
           for /f "tokens=5" %p in ('netstat -ano ^| findstr :8765 ^| findstr LISTENING') do taskkill /F /T /PID %p
 
 十一、檔案
-  manifest.json / background.js   主程式(擷取控制、服務啟動、翻譯、歷史)
+  manifest.json / background.js   主程式(載入 bg\、共用狀態、字幕服務啟動、快捷鍵)
+  bg\                             背景程式,依主題分檔(v1.32.0):
+    capture 擷取與開始 / 停止、engines 翻譯引擎、glossary 術語、steps 斷句 / 校正 / 名詞搜尋 AI、llama 本機 AI、
+    chat 聊天室、qt 輸入 / 選取翻譯、history 歷史與存檔、update 更新檢查與模型清單、messages 訊息指令
   offscreen.html / offscreen.js   擷取分頁音訊並傳給服務
   pcm-worklet.js                  降頻為 16kHz 單聲道
   content.js / content.css        字幕懸浮框 / 獨立懸浮視窗

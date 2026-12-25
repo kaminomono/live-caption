@@ -37,6 +37,33 @@ def test_options(b):
     pg.evaluate("() => { const e = document.getElementById('targetLang'); e.value = 'en'; e.dispatchEvent(new Event('change')); }"); pg.wait_for_timeout(60); eq(b.get("targetLang"), dict(targetLang="en"))
 
 
+def test_dicts_page(b):
+    """直接開啟字典頁:設定比字典編輯器的程式先載入完,字典清單也要出現"""
+    b.caption(); pg = b.watch(b.c.new_page())
+    # 讓設定與模型清單立刻讀完(平常約 40 次才會有 1 次這麼快),這時後面的 dict-editor.js 還沒載入
+    pg.add_init_script("""if (chrome.storage) {
+      const get = chrome.storage.local.get.bind(chrome.storage.local), send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.storage.local.get = (k, cb) => k && k.serverUrl && cb ? cb({ ...k }) : get(k, cb);
+      chrome.runtime.sendMessage = m => m.type === 'modelCat' ? Promise.resolve({ ok: false }) : send(m);
+    }""")
+    pg.goto(b.base + "options.html#dicts"); pg.wait_for_timeout(300); b.check_errors()
+    until(lambda: pg.wait_for_timeout(50) or "測試" in pg.inner_text("#dlist"), "字典清單出現")
+
+
+def test_update_notice(b):
+    """新版本提示:設定頁與選單列出目前版本之後的更新內容;略過這一版後不提示,再更新的版本才提示"""
+    a, m, p = map(int, b.js("chrome.runtime.getManifest().version").split(".")); v = lambda i: f"{a}.{m}.{p + i}"
+    def shown(page, box, n, skip=""):
+        """最新版是目前的第 n 個之後;回傳 (畫面上列出的版本, 設定頁右上角有沒有變色, 有沒有顯示「已略過」)"""
+        b.set(updateCheck=True, updateSkip=skip, updateInfo=dict(latest=v(n), notes=[dict(version=v(i), date="2026-01-01", level="normal", items=[f"第{i}項"]) for i in range(n, -1, -1)]))
+        pg = b.open(page); pg.wait_for_timeout(500); b.check_errors()
+        r = pg.evaluate("i => { const g = x => document.getElementById(x), e = g(i); return [e.style.display === 'none' ? '' : e.textContent, !!g('updBadge') && g('updBadge').classList.contains('new'), !!g('updSkipRow') && g('updSkipRow').style.display !== 'none']; }", box)
+        pg.close(); return [i for i in range(n + 1) if f"第{i}項" in r[0]], r[1], r[2]
+    O, P = ("options.html", "updNotesOpt"), ("popup.html", "upd"); all11 = list(range(1, 12))
+    eq([shown(*O, 11), shown(*P, 11)], [(all11, True, False), (all11, False, False)], "有新版本(第 10 個比第 9 個新)"); eq([shown(*O, 0), shown(*P, 0)], [([], False, False)] * 2, "已是最新")
+    eq([shown(*O, 2, v(2)), shown(*P, 2, v(2))], [([1, 2], True, True), ([], False, False)], "略過的版本"); eq([shown(*O, 3, v(2)), shown(*P, 3, v(2))], [([1, 2, 3], True, False), ([1, 2, 3], False, False)], "比略過的更新")
+
+
 def test_overlay(b):
     """字幕框:顯示、即時套用樣式、拖曳後記住位置、停止後消失"""
     pg = b.site("https://lc-test.example/", FORM); t = b.tab(pg); b.js("t => setState({ tabId: t, status: 'running', mode: 'audio' })", t)
