@@ -5,6 +5,7 @@
 import os, sys, json, time, site, asyncio, threading, glob, argparse, subprocess, shutil, io, wave, uuid, faulthandler, collections
 import urllib.request, urllib.error, unicodedata
 from concurrent.futures import ThreadPoolExecutor
+import procjob
 
 os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -12,7 +13,7 @@ FW_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "
 MODEL_DIR = os.path.join(FW_DIR, "models")
 DICT_DIR = os.path.join(FW_DIR, "dicts")
 CONFIG_PATH = os.path.join(HERE, "server_config.json")
-SERVER_VERSION = "1.13.0"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
+SERVER_VERSION = "1.13.1"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
 SR = 16000
 
 DEFAULT_CONFIG = {
@@ -775,6 +776,7 @@ class HaasBackend:
         log(f"啟動 {self.label}:", " ".join(cmd[1:]))
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      creationflags=flags, text=True, encoding="utf-8", errors="replace")
+        procjob.bind(self.proc, log)   # 字幕服務結束時一起結束(v2.1.1)
         t0 = time.time()
         last = ""
         # 首次會自動下載模型(約 700MB),最多等 15 分鐘;重啟時模型已在本機,只等 wait 秒

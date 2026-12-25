@@ -7,6 +7,7 @@
 import os, io, re, json, time, uuid, wave, socket, shutil, threading, subprocess, collections, urllib.request
 
 import numpy as np
+import procjob
 
 SR = 16000
 APP = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "FWhisperGUI")
@@ -107,6 +108,7 @@ class CohereBackend:
             flags = 0x08000000 | (0x00004000 if self.low else 0)   # 無視窗 + 低於正常優先序
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      creationflags=flags, env=env, text=True, encoding="utf-8", errors="replace")
+        procjob.bind(self.proc)   # 字幕服務結束時一起結束(v2.1.1)
         threading.Thread(target=self._drain, daemon=True).start()
         self.url = f"http://127.0.0.1:{port}"
         # 等服務回應 /health(載入模型)

@@ -142,6 +142,13 @@ def proc_created(pid):
         return None
 
 
+def clean_engines():
+    # 前一個 Haas-JA / Cohere(CrispASR)若已脫離父行程,也一併結束
+    # v1.31.0:只結束父行程已經不在的;FWhisperGUI 正在用的(同一個執行檔,父行程還在)不動
+    for x in orphan_pids(("speech.exe", "crispasr.exe")):
+        subprocess.run(["taskkill", "/F", "/PID", str(x)], capture_output=True, creationflags=0x08000000)
+
+
 def kill_hung(p):
     # 只結束 Python 行程(字幕服務),連同子行程 speech.exe 一起結束;其他程式佔用埠時不動它
     pid = listening_pid(p)
@@ -155,10 +162,7 @@ def kill_hung(p):
         if not is_up(p):
             break
         time.sleep(0.2)
-    # 前一個 Haas-JA / Cohere(CrispASR)若已脫離父行程,也一併結束
-    # v1.31.0:只結束父行程已經不在的;FWhisperGUI 正在用的(同一個執行檔,父行程還在)不動
-    for x in orphan_pids(("speech.exe", "crispasr.exe")):
-        subprocess.run(["taskkill", "/F", "/PID", str(x)], capture_output=True, creationflags=0x08000000)
+    clean_engines()
     return dict(ok=True, pid=pid)
 
 
@@ -177,6 +181,7 @@ def start(msg):
         why = "是舊版而且無法正常關閉" if msg.get("restart") else "沒有回應"
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(time.strftime("[%H:%M:%S]") + f" 舊的字幕服務(PID {killed}){why},已強制結束並重新啟動\n")
+    clean_engines()   # v2.1.0 以前正常關閉服務時會留下辨識引擎,佔用顯示卡記憶體
     idle = float(msg.get("idle_min", 5))
     show = bool(msg.get("show_console"))
     cmd = [sys.executable, "-u", SERVER, "--idle-exit", str(idle)]

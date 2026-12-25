@@ -2,6 +2,14 @@
   "_說明": "新版本提示顯示的更新內容(新的在前)。level:important 重要(修正會出錯、影響使用的問題)/ normal 一般(新功能、改善)/ minor 可略過(小調整、說明文字)",
   "versions": [
     {
+      "version": "2.1.1",
+      "date": "2026-12-25",
+      "level": "important",
+      "items": [
+        "修正:字幕服務關閉後,辨識引擎(speech.exe / crispasr.exe)會留在背景,每關閉一次就多佔用約 0.8GB 顯示卡記憶體;以前留下來的會在下次啟動字幕服務時清掉"
+      ]
+    },
+    {
       "version": "2.1.0",
       "date": "2026-12-25",
       "level": "normal",

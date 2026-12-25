@@ -74,7 +74,7 @@ function broadcast(msg) {
 
 // ---------- 字幕服務(Native Messaging 啟動器) ----------
 const NATIVE_HOST = 'com.livecaption.server';
-const SERVER_VERSION = '1.13.0';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
+const SERVER_VERSION = '1.13.1';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
 
 // 啟動器沒有回應時最多等 60 秒(存檔搜尋、讀取可能在 NAS 上,等 180 秒),避免後面的動作一直卡住(v1.31.1)
 function nativeCmd(msg) {

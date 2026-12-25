@@ -1,4 +1,4 @@
-直播即時字幕 v2.1.0  使用說明
+直播即時字幕 v2.1.1  使用說明
 ================================================
 
 一、這是什麼
@@ -663,6 +663,7 @@
   server\asr_ext.py               Cohere Transcribe 2 辨識引擎(CrispASR)
   server\setup_cohere.py          安裝 Cohere Transcribe 2(由安裝服務啟動器.bat 呼叫)
   server\vocal_sep.py / setup_sep.py  人聲分離(Kim_Vocal_2,onnxruntime)與安裝
+  server\procjob.py            讓辨識引擎跟著字幕服務一起結束
   server\asr_bench.py / 辨識比較測試.bat             辨識模型比較測試
   models.json                     辨識模型清單(擴充功能也會讀 GitHub 上的最新版,v1.22.0)
   server\install_host.py / 移除服務啟動器.bat  註冊 / 移除啟動器
