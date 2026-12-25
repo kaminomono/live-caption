@@ -45,6 +45,19 @@ def resample(x, sr_from, sr_to):
     return (np.fft.irfft(Y, m) * (m / n)).astype(np.float32)
 
 
+def nvidia_dlls():
+    """讓 onnxruntime 找得到 pip 安裝的 CUDA 12 cuBLAS / cuDNN(字幕服務啟動時已做過相同的設定;單獨執行時才要呼叫)"""
+    import site
+    for b in site.getsitepackages():
+        nv = os.path.join(b, "nvidia")
+        for d in os.listdir(nv) if os.path.isdir(nv) else []:
+            p = os.path.join(nv, d, "bin")
+            if os.path.isdir(p):
+                os.environ["PATH"] = p + os.pathsep + os.environ.get("PATH", "")
+                try: os.add_dll_directory(p)
+                except Exception: pass
+
+
 class Separator:
     def __init__(self, log=print):
         import onnxruntime as ort

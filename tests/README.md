@@ -44,6 +44,7 @@ python tests/run.py --setup         重新安裝測試環境
 | `py/test_archive.py` | 存檔、清理過期、搜尋 |
 | `py/test_native.py` | 關閉行程的判斷（假的行程） |
 | `py/test_server.py` | 人聲分離觸發、字典、閒置關閉 |
+| `py/test_setup.py` | 安裝程式的 onnxruntime 處理（假的 pip） |
 | `py/test_windows.py` | 用真的 Windows 行程測啟動時間、孤兒行程、辨識引擎跟著服務結束 |
 | `js/` | 字典編輯器、混合語言、模型與連接埠分配、重新連線後的編號 |
 | `browser/test_requests.py` | **每種引擎送出的提示詞與請求**，跟 `golden/requests.json` 逐一比對 |

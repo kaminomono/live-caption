@@ -165,6 +165,8 @@ function srvState(ok, h) {
 }
 Srv.onChange((ok, h) => { srvState(ok, h); sepState(ok, h); if (ok && h) applyHello(h); });
 
+// 有 NVIDIA 顯示卡卻用 CPU:通常是 CPU 版 onnxruntime 蓋掉了 GPU 版(v2.1.2)
+const sepSlow = h => h.cuda && h.sep.device === 'CPU' ? '\n⚠ 有 NVIDIA 顯示卡卻用 CPU,每句會慢 1~2 秒:關閉字幕服務後執行 server\\安裝服務啟動器.bat,人聲分離選 Y' : '';
 // ---------- 人聲分離:有沒有安裝、模型有沒有載入、本次服務分離過幾句(資料來自字幕服務) ----------
 function sepState(ok, h) {
   const e = $('sepState');
@@ -181,7 +183,8 @@ function sepState(ok, h) {
   }
   const ago = s.last ? Math.max(0, Math.round(Date.now() / 1000 - s.last)) : null;
   const when = ago == null ? '' : ago < 60 ? `,最近一次 ${ago} 秒前` : `,最近一次 ${Math.round(ago / 60)} 分鐘前`;
-  e.textContent = `✓ 運作中:模型已載入(${s.device === 'GPU' ? 'NVIDIA 顯示卡' : 'CPU'});這次啟動服務後已分離 ${s.count} 句${when}`;
+  e.textContent = `✓ 運作中:模型已載入(${s.device === 'GPU' ? 'NVIDIA 顯示卡' : 'CPU'});這次啟動服務後已分離 ${s.count} 句${when}` + sepSlow(h);
+  if (sepSlow(h)) e.className = 'msg bad';
 }
 $('sepRecheck').onclick = () => { Srv.close(); probe(); };
 
@@ -293,7 +296,7 @@ async function lightsPoll() {
     else if (!h) light('sep', 'r', '字幕服務沒有執行,無法確認', 's');
     else if (!h.sep || !h.sep.installed) light('sep', 'r', '未安裝' + (h.sep && h.sep.reason ? ':' + h.sep.reason : ''));
     else if (h.sep.error) light('sep', 'r', h.sep.error, 's');
-    else if (h.sep.device) light('sep', 'g', `模型已載入(${h.sep.device})`, 'rx');
+    else if (h.sep.device) light('sep', sepSlow(h) ? 'y' : 'g', `模型已載入(${h.sep.device})` + sepSlow(h), 'rx');
     else light('sep', 'y', '已安裝;模型會在第一次需要分離時載入', 's');
   }
   lightT = setTimeout(lightsPoll, 6000);

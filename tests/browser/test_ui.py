@@ -100,6 +100,16 @@ def test_light_buttons(b):
     b.check_errors()
 
 
+def test_sep_cpu(b):
+    """人聲分離:有 NVIDIA 顯示卡卻用 CPU 時要提醒;用 GPU、或本來就沒有 NVIDIA 顯示卡時不提醒"""
+    f = b.caption(); b.set(sepMode="auto")
+    for cuda, dev, warn in ((True, "CPU", True), (True, "GPU", False), (False, "CPU", False)):
+        f.cuda = cuda; f.sep = dict(installed=True, device=dev, count=1, last=0); pg = b.open("options.html")
+        until(lambda: pg.wait_for_timeout(50) or "模型已載入" in (pg.get_attribute("#lt_sep .nm", "title") or "") and "模型已載入" in pg.inner_text("#sepState"), "顯示狀態", 10)
+        eq(["⚠" in pg.get_attribute("#lt_sep .nm", "title"), "⚠" in pg.inner_text("#sepState")], [warn] * 2, f"{cuda} {dev}"); pg.close()
+    b.check_errors()
+
+
 def test_overlay(b):
     """字幕框:顯示、即時套用樣式、拖曳後記住位置、停止後消失"""
     pg = b.site("https://lc-test.example/", FORM); t = b.tab(pg); b.js("t => setState({ tabId: t, status: 'running', mode: 'audio' })", t)

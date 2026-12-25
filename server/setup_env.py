@@ -90,6 +90,14 @@ def main():
             print("\n   必要套件安裝失敗,請確認網路連線後重新執行;若持續失敗可加上 --repair 參數強制重裝")
             return 1
 
+    # 重裝 faster-whisper 會帶回 CPU 版 onnxruntime,讓人聲分離變慢(v2.1.2)
+    try:
+        import setup_sep
+        if not setup_sep.fix_mixed():
+            print("   ⚠ onnxruntime 修正失敗,人聲分離可能無法使用;可重新執行本檔,人聲分離選 Y")
+    except Exception as e:
+        print(f"   ⚠ 無法檢查 onnxruntime:{e}")
+
     # 確認 GPU 可被 CTranslate2 使用
     try:
         r = subprocess.run([sys.executable, "-c", "import ctranslate2;print(ctranslate2.get_cuda_device_count())"],
