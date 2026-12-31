@@ -162,3 +162,40 @@ def test_ball(b):
     drag(p, 120, 60); q = pg.evaluate(BALL); eq((q, b.reqs()), ([p[0] + 120, p[1] + 60], []), "拖曳"); pg.reload(); pg.click("#a"); eq(until(lambda: pg.wait_for_timeout(50) or pg.evaluate(BALL), "重新整理後"), q, "記住位置")
     pg.mouse.click(q[0] + 14, q[1] + 14, button="right"); pg.wait_for_timeout(250); eq(pg.evaluate(BALL), p, "右鍵還原")
     b.send(dict(type="qtSite", tabId=b.tab(pg), block=True)); pg.reload(); pg.click("#a"); pg.wait_for_timeout(500); eq(pg.evaluate(BALL), None, "排除的網站"); eq(b.get("qtBlock"), dict(qtBlock=["lc-test.example"]))
+
+
+NEST = """<title>t</title><body style="margin:80px"><input id=a style="width:300px"><input id=c style="width:300px"><div id=ed contenteditable style="width:300px;height:60px;border:1px solid"></div><x-o id=o></x-o><p>これはテスト</p>
+<script>ed.addEventListener('beforeinput',e=>{e.preventDefault();ed.append(e.data||'')});
+const q=o.attachShadow({mode:'open'});q.innerHTML='<x-i></x-i>';q.firstChild.attachShadow({mode:'open'}).innerHTML='<input id=s style="width:300px">'</script>"""
+
+
+def test_ball_back(b):
+    """懸浮球不見後:再點同一個輸入框、或繼續打字就會回來;焦點沒有真的離開時不消失;關閉後點了也不出現"""
+    see = lambda pg, m: until(lambda: pg.wait_for_timeout(50) or pg.evaluate(BALL), m); wipe = lambda pg: pg.evaluate(FLOAT + ".forEach(x => x.remove())")
+    pg = b.site("https://lc-test.example/", NEST); t = b.tab(pg)
+    def sel():
+        b.js("t => chrome.tabs.sendMessage(t, { type: 'qtSel', text: 'これ', dst: 'zh-TW' })", t); pg.wait_for_timeout(300); eq(pg.evaluate(BALL), None, "選取翻譯時收起"); pg.keyboard.press("Escape")
+    for s in ("#a", "#ed", "#s"):
+        pg.click(s); see(pg, s); wipe(pg); eq(pg.evaluate(BALL), None); pg.click(s); see(pg, s + " 網站移除後再點")
+        sel(); pg.click(s); see(pg, s + " 選取翻譯後再點"); sel(); pg.keyboard.type("x"); see(pg, s + " 選取翻譯後打字")
+        pg.locator(s).evaluate("e => e.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }))"); pg.wait_for_timeout(400); ok(pg.evaluate(BALL), s + " 焦點還在就不能消失")
+    pg.click("p"); pg.wait_for_timeout(400); eq(pg.evaluate(BALL), None, "點別的地方要收起"); b.send(dict(type="qtTabSet", tabId=t, on=False))
+    pg.click("#a"); pg.click("#a"); pg.wait_for_timeout(400); eq(pg.evaluate(BALL), None, "這個分頁關閉後不出現")
+
+
+def test_reload(b):
+    """擴充功能重新載入後:已開著的網頁不用重新整理,懸浮球照樣能用,只有一個,位置也記得"""
+    N = FLOAT + ".filter(x => x.shadowRoot.querySelector('.ball')).length"
+    pg = b.site("https://lc-test.example/", NEST); idle = b.site("https://lc-test2.example/", NEST); b.set(qtBallPos={"lc-test.example": [30, 40], "lc-test2.example": [30, 40]}); pg.bring_to_front(); pg.click("#a"); p = until(lambda: pg.wait_for_timeout(50) or pg.evaluate(BALL), "懸浮球出現")
+    # 沒有開發人員模式時,Chrome 會停用重新載入的未封裝擴充功能
+    e = b.c.new_page(); e.goto("chrome://extensions"); e.evaluate("new Promise(r => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }, r))"); pg.bring_to_front()
+    b.js("() => { setTimeout(() => chrome.runtime.reload(), 100); }"); pg.wait_for_timeout(2500)
+    eq(e.evaluate("new Promise(r => chrome.developerPrivate.getExtensionsInfo({}, x => r(x.map(i => i.state))))"), ["ENABLED"], "重新載入後還在")
+    eq([pg.evaluate(N), pg.evaluate(BALL)], [1, p], "正在用的輸入框:換成新的懸浮球"); pg.click("#c"); pg.wait_for_timeout(400); ok(pg.evaluate(BALL) not in (None, p), "換輸入框"); eq(pg.evaluate(N), 1)
+    pg.click("#a"); pg.wait_for_timeout(300); eq([pg.evaluate(N), pg.evaluate(BALL)], [1, p], "點回來")
+    idle.bring_to_front(); idle.click("#a"); eq(until(lambda: idle.wait_for_timeout(50) or idle.evaluate(BALL), "還沒用過的網頁"), p, "還沒用過的網頁")
+
+
+def test_shortcut(b):
+    """開關輸入翻譯沒有預設快捷鍵(Alt+Shift 容易在切換輸入法時誤按);指令還在,可以自己設定"""
+    c = b.js("chrome.runtime.getManifest().commands"); ok("toggle-input-tr" in c and "suggested_key" not in c["toggle-input-tr"], "不能有預設快捷鍵"); eq(c["toggle-capture"]["suggested_key"]["default"], "Alt+Shift+C", "其他快捷鍵不變")

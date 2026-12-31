@@ -176,6 +176,15 @@ async function qtInject(tabId, msg) {
   const r = await chrome.tabs.sendMessage(tabId, msg).catch(() => null);
   return !!(r && r.ok);
 }
+// 擴充功能更新、重新載入或重新啟用後(v2.1.3):已開著的網頁裡是舊的程式,連不到這裡,懸浮球會不見;把新的放進去,不用重新整理
+//   session 在這些情況都會清空,用它判斷是不是第一次啟動;瀏覽器剛開啟時也會做一次,頁面上已經有新的程式就不會重複執行
+async function qtRefill() {
+  if ((await chrome.storage.session.get('qtFilled')).qtFilled) return;
+  await chrome.storage.session.set({ qtFilled: true });
+  for (const t of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'], discarded: false }))
+    qtTabGet(t.id).then(st => qtInject(t.id, { type: 'qtTabState', st })).catch(() => {});
+}
+qtRefill().catch(() => {});
 chrome.tabs.onRemoved.addListener(id => {
   qtTabLock = qtTabLock.then(async () => {
     const all = await qtTabsGet();

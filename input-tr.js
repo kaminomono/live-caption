@@ -9,6 +9,8 @@
   if (window.__lcQt && window.__lcQt.alive()) return;
   const alive = () => { try { return !!chrome.runtime.id; } catch { return false; } };
   window.__lcQt = { alive };
+  // 前一版的程式還留在頁面上:通知它收掉(v2.1.3;兩邊的變數互相看不到,用事件通知)
+  window.dispatchEvent(new Event('lc-qt-new'));
 
   const MAX_IN = 2000;      // 輸入框文字太長(文件編輯器等)不處理
   let st = null;            // 這個分頁的設定 {on, src, dst, langs};第一次用到才向背景要
@@ -366,13 +368,17 @@
   const target = e => (e.composedPath && e.composedPath()[0]) || e.target;
   const inUi = e => { const p = e.composedPath ? e.composedPath() : []; return [box, ball, sel, toastBox].some(b => b && p.includes(b.host)); };
 
+  // 目前焦點所在的元素(包在好幾層元件裡時找到最裡面)
+  function focused() { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; }
+  // 點選時也檢查(v2.1.3):焦點本來就在輸入框裡時不會有 focusin,懸浮球不見了就補回來
   function onFocusIn(e) {
     if (!alive()) return stopAll();
     if (applying || inUi(e)) return;
     const f = fieldOf(target(e));
     if (!f) return;
-    if (st) { if (st.on) attach(f); return; }
-    getState().then(s => { if (s && s.on && !applying && (f.matches(':focus') || f.matches(':focus-within'))) attach(f); });
+    const has = () => f.matches(':focus') || f.matches(':focus-within');
+    if (st) { if (st.on && (e.type === 'focusin' || has())) attach(f); return; }
+    getState().then(s => { if (s && s.on && !applying && has()) attach(f); });
   }
   function onInput(e) {
     if (!alive()) return stopAll();
@@ -384,7 +390,7 @@
   function onBefore(e) {
     if (!st || !st.on || applying || inUi(e)) return;
     const f = fieldOf(target(e));
-    if (f && !isField(f)) setTimeout(() => { if (!applying && cur && cur.f === f) edited(f); }, 60);
+    if (f && !isField(f)) setTimeout(() => { if (!applying && (!cur || cur.f === f)) edited(f); }, 60);
   }
   // 輸入法選字中(注音、日文假名)按 Tab、Esc 是輸入法自己要用的
   function onCompStart(e) { if (!inUi(e)) composing = true; }
@@ -409,9 +415,9 @@
     // 焦點移到預覽視窗(選語言、按按鈕)時不關
     setTimeout(() => {
       if (!cur || applying) return;
-      const a = document.activeElement;
-      if (box && a === box.host) return;
-      if (a && (a === cur.f || cur.f.contains(a) || (a.shadowRoot && a.shadowRoot.contains(cur.f)))) return;
+      if (box && document.activeElement === box.host) return;
+      const a = focused();
+      if (a && (cur.f.contains(a) || cur.f.contains(document.activeElement))) return;
       // 切到別的視窗:譯文開著就留著;只有懸浮球就收起(回來時會再出現)
       if (box && !document.hasFocus()) return;
       closeInput();
@@ -494,9 +500,10 @@
 
   // ---------- 事件 ----------
   const onMove = () => { if (box || ball) requestAnimationFrame(() => { placeInput(); placeBall(); }); };
+  const onNew = () => { if (!alive()) stopAll(); };
   const onDown = e => { if (sel && !inUi(e)) closeSel(); };
   const onCtx = e => { mouse = { x: e.clientX, y: e.clientY }; };
-  const EV = [['focusin', onFocusIn], ['input', onInput], ['beforeinput', onBefore], ['compositionstart', onCompStart], ['compositionend', onCompEnd], ['keydown', onKey], ['focusout', onFocusOut],
+  const EV = [['focusin', onFocusIn], ['click', onFocusIn], ['lc-qt-new', onNew], ['input', onInput], ['beforeinput', onBefore], ['compositionstart', onCompStart], ['compositionend', onCompEnd], ['keydown', onKey], ['focusout', onFocusOut],
     ['scroll', onMove], ['resize', onMove], ['pointerdown', onDown], ['contextmenu', onCtx]];
   for (const [t, f] of EV) window.addEventListener(t, f, { capture: true, passive: t === 'scroll' });
   function stopAll() { for (const [t, f] of EV) window.removeEventListener(t, f, { capture: true }); closeInput(); closeSel(); }
@@ -504,6 +511,8 @@
   chrome.runtime.onMessage.addListener((m, sender, reply) => {
     if (m.type === 'qtTabState') {
       const was = st && st.on;
+      // 還沒用過時由背景直接給設定:懸浮球的位置另外要(v2.1.3)
+      if (!st) send({ type: 'qtTabGet' }).then(r => { if (r && r.ok && r.off) { off = r.off; placeBall(); } });
       st = m.st;
       if (!st.on) closeInput();
       else if (box) { box.srcSel.value = st.src; box.dstSel.value = st.dst; }
@@ -513,7 +522,7 @@
         toast(st.on ? `輸入翻譯已開啟(這個分頁):${n(st.src)} → ${n(st.dst)},點輸入框旁的「譯」翻譯` : '輸入翻譯已關閉(這個分頁)');
       }
       // 開啟時已經點在輸入框裡:直接顯示懸浮球
-      if (st.on && (m.toast || !was)) { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; const f = fieldOf(a); if (f) attach(f); }
+      if (st.on && (m.toast || !was)) { const f = fieldOf(focused()); if (f) attach(f); }
       reply({ ok: true });
     } else if (m.type === 'qtSel') {
       const s = selection(), text = ((s && s.text) || m.text || '').trim();

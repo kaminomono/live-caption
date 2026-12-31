@@ -1,4 +1,4 @@
-# 直播即時字幕（live-caption）v2.1.2
+# 直播即時字幕（live-caption）v2.1.3
 
 Chrome / Edge / Brave 用的即時字幕擴充功能（Manifest V3）：擷取瀏覽器分頁的聲音，交給本機的 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 即時轉成文字，再用 Google 翻譯、本機 llama-server、雲端 AI API 或 DeepL 翻譯成**雙語字幕**，顯示在網頁內懸浮框或獨立懸浮視窗，並在側邊面板保留整場紀錄。YouTube、ツイキャス（TwitCasting）、Twitch 或任何有聲音的分頁都能用；另外也能翻譯直播聊天室與影片留言。
 
@@ -96,7 +96,7 @@ v1.19.0 起，新版本提示與 `更新.bat` 只看**已發布的 Release**，`
 |---|---|
 | Alt+Shift+C | 開始 / 停止目前分頁的即時字幕 |
 | Alt+Shift+V | 顯示 / 隱藏字幕懸浮框（轉錄不中斷） |
-| Alt+Shift+T | 開啟 / 關閉目前分頁的輸入翻譯 |
+| （沒有預設） | 開啟 / 關閉目前分頁的輸入翻譯；要用時到 `chrome://extensions/shortcuts` 設定 |
 | Alt+Shift+P | 開啟獨立懸浮視窗（需在直播分頁上按） |
 
 工具列選單開著時，按數字 0～6 可快速把目前分頁音量設為 0%、100%…600%；← → 每次調整 5%（按住 Shift 每次 25%）。
