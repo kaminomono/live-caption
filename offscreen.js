@@ -1,8 +1,8 @@
 // offscreen 文件:擷取分頁音訊
-//   1. 播放:原始聲音 → 音量(0~600%)→ 防爆音限幅 → 喇叭(擷取後分頁會被靜音,必須接回來)
+//   1. 播放:原始聲音 →(固定音量,v2.3.0)→ 音量(0~600%)→ 防爆音限幅 → 喇叭(擷取後分頁會被靜音,必須接回來)
 //   2. 字幕:原始聲音 → 16kHz PCM → WebSocket 傳給本機字幕服務(不受音量影響)
 // 同一個分頁只能被擷取一次,所以音量與字幕共用同一份擷取;可同時有多個分頁在調音量,字幕一次一個分頁
-const caps = new Map();   // tabId → { stream, ctx, src, gain, comp, vol }
+const caps = new Map();   // tabId → { stream, ctx, src, gain, comp, vol, level 固定音量的設定, lev 它的 worklet, meter 目前響度 }
 let capTab = null;        // 正在做字幕的分頁
 let node = null, ws = null;
 let settings = null, ready = false, running = false, retryTimer = null;
@@ -22,6 +22,11 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     chanDicts = m.names || [];
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'chan_dicts', names: chanDicts }));
   }
+  else if (m.type === 'precise') {
+    // 精準優先改了:記下來(重新連線時也帶),連線中就馬上套用(v2.4.0)
+    if (settings) Object.assign(settings, { precise: m.precise, preciseWait: m.preciseWait });
+    if (settings && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'precise', extra: preciseSec() }));
+  }
   else if (m.type === 'restartDone') { restartAsked = false; failSince = Date.now(); if (running && !ws) connect(); }
   // ---- 音量 ----
   else if (m.type === 'has') { reply({ has: caps.has(m.tabId) }); return; }
@@ -30,6 +35,12 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     volume(m.tabId, m.streamId, m.vol).then(() => reply({ ok: true }), e => reply({ ok: false, error: e.message }));
     return true;
   }
+  // ---- 固定音量 ----
+  else if (m.type === 'level') {
+    level(m.tabId, m.streamId, m.level, m.hold).then(() => reply({ ok: true }), e => reply({ ok: false, error: e.message }));
+    return true;
+  }
+  else if (m.type === 'meter') { const c = caps.get(m.tabId); reply(c && c.level && c.level.on ? c.meter || {} : null); return; }
 });
 
 // 取得(或建立)分頁的擷取;已擷取的分頁不需要 streamId
@@ -54,10 +65,10 @@ async function capture(tabId, streamId) {
   setVol(c, 1);
   // 擷取被 Chrome 中斷(不是自己放掉的):回報原本的音量,讓背景自動接回
   stream.getAudioTracks()[0].addEventListener('ended', () => {
-    const vol = c.vol;
+    const vol = c.vol, lev = c.level;
     release(tabId, true);
     if (tabId === capTab) end('分頁音訊已中斷');
-    post('volEnded', { tabId, vol });
+    post('volEnded', { tabId, vol, level: lev });
   });
   return c;
 }
@@ -76,7 +87,32 @@ async function volume(tabId, streamId, vol) {
     await capture(tabId, streamId);
   }
   setVol(caps.get(tabId), vol);
-  if (vol === 1 && tabId !== capTab) release(tabId);   // 回到 100% 且沒做字幕:放掉擷取,分頁恢復原狀
+  if (vol === 1 && tabId !== capTab && !levelOn(caps.get(tabId))) release(tabId);   // 回到 100% 且沒做字幕、沒有固定音量:放掉擷取,分頁恢復原狀
+}
+
+// 固定音量:接在「音量」之前;第一次開啟才載入,之後關閉只是回到原本的音量(不重接線路,聲音不會中斷)
+const levelOn = c => !!(c && c.level && c.level.on);
+async function setLevel(c, lv) {
+  c.level = lv;
+  if (!lv.on && !c.lev) return;
+  if (!c.levReady) c.levReady = c.ctx.audioWorklet.addModule('leveler-worklet.js').then(() => {
+    const n = c.lev = new AudioWorkletNode(c.ctx, 'loudness-leveler');
+    n.port.onmessage = e => { c.meter = e.data; };
+    c.src.connect(n); n.connect(c.gain); c.src.disconnect(c.gain);
+  }).catch(e => { c.levReady = null; c.level = { ...lv, on: false }; throw e; });
+  await c.levReady;
+  c.lev.port.postMessage(c.level);   // 載入期間設定可能又改過:用最新的
+}
+// hold = 關閉但保留擷取(同一個分頁換到沒有記住設定的頻道;換回來時不用再按一次)
+async function level(tabId, streamId, lv, hold) {
+  if (!caps.has(tabId)) {
+    if (!lv.on) return;
+    await capture(tabId, streamId);
+  }
+  const c = caps.get(tabId);
+  c.hold = !!hold;
+  await setLevel(c, lv);
+  if (!lv.on && !hold && c.vol === 1 && tabId !== capTab) release(tabId);
 }
 
 // 放掉擷取(字幕還在用時不放,除非 force)
@@ -89,6 +125,7 @@ function release(tabId, force = false) {
 }
 
 let chanDicts = [];
+const preciseSec = () => settings.precise ? Math.max(1, Math.min(10, Number(settings.preciseWait) || 5)) : 0;   // 精準優先:每句最多多等幾秒,0 = 關閉
 // 重新連線後,字幕服務的句子編號與時間都從頭算:接著上一段往後加,才不會跟前面的句子混在一起(v1.31.0)
 let lastId = 0, firstAt = 0;
 async function start(tabId, streamId, set) {
@@ -97,6 +134,7 @@ async function start(tabId, streamId, set) {
   chanDicts = set.chanDicts || [];
   const c = await capture(tabId, streamId);
   capTab = tabId;
+  if (set.level && !c.level) setLevel(c, set.level).catch(e => post('error', { msg: '固定音量無法使用:' + e.message }));   // 這個頻道記住的固定音量
   // 同一個擷取(音量先開、之後開字幕)只載入一次,避免重複註冊 worklet
   if (!c.worklet) { await c.ctx.audioWorklet.addModule('pcm-worklet.js'); c.worklet = true; }
   node = new AudioWorkletNode(c.ctx, 'pcm-downsampler');
@@ -126,7 +164,7 @@ function connect() {
       type: 'start', model: settings.model, compute_type: settings.computeType, language: settings.language, dict: settings.dict, chan_dicts: chanDicts,
       partial: settings.partial, context: settings.context, silence_ms: settings.silenceMs,
       haas_keywords: settings.haasKeywords, haas_mode: settings.haasMode, model_info: settings.modelInfo || null,
-      max_sec: settings.maxSec, vad_threshold: settings.vadThreshold,
+      precise: preciseSec(), max_sec: settings.maxSec, vad_threshold: settings.vadThreshold,
       agc: settings.agc, music: settings.music, sep: settings.sepMode
     }));
   };
@@ -179,6 +217,6 @@ function end(text, error = false) {
   if (c) { try { c.src.disconnect(node); } catch {} }
   const tab = capTab;
   ws = node = null; capTab = null;
-  if (c && c.vol === 1) release(tab, true);
+  if (c && c.vol === 1 && !levelOn(c) && !c.hold) release(tab, true);
   post('ended', { text, error, busy: caps.size > 0 });
 }

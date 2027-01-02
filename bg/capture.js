@@ -40,13 +40,15 @@ let runSeq = 0;
 async function start(tabId) {
   if (state.status !== 'idle' && state.status !== 'error') await stop();
   const my = ++runSeq;
+  await rvAbort();   // 上一場還在修正歷史紀錄:讓給字幕(v2.5.0)
+  rv.abort = false;
   const tab = await chrome.tabs.get(tabId);
   if (!/^https?:/.test(tab.url || '')) throw new Error('此分頁無法擷取(僅支援一般網頁)');
   const set = await lcLoad();
   ctxLines = [];
   Object.assign(pv, { last: '', doneId: 0 }); pv.seq++;   // 新的工作階段,編號從 1 重新開始
   if (arch) { const a = arch; await archFlush(a).catch(() => {}); a.until = a.until || Date.now(); }   // 上一場還沒存的部分先存起來;之後的句子不屬於上一場
-  await chrome.storage.session.set({ ['hist_' + tabId]: [], ['archQ_' + tabId]: null });
+  await chrome.storage.session.set({ ['hist_' + tabId]: [], ['archQ_' + tabId]: null, ['rv_' + tabId]: null, ['rvOld_' + tabId]: [] });
   await setState({ tabId, status: 'connecting', mode: 'audio', text: '連線字幕服務中…', startedAt: Date.now(), title: tab.title || '' });
   archBegin(tabId, tab.url, tab.title || '', set);
   detectChannel(tabId, tab.url || '');   // 頻道專用術語用(不等待)
@@ -73,8 +75,16 @@ async function start(tabId) {
   const modelInfo = await modelInfoOf(set.model).catch(() => null);
   const chanDicts = chanDictsFor(set);
   sentChanDicts = chanDicts.join('\n');
-  chrome.runtime.sendMessage({ target: 'offscreen', type: 'start', tabId, streamId, settings: { ...set, modelInfo, chanDicts } });
+  const level = await levelStart(tabId, tab.url || '').catch(() => null);   // 這個頻道記住的固定音量(v2.3.0)
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'start', tabId, streamId, settings: { ...set, modelInfo, chanDicts, level } });
 }
+
+// 精準優先的開關或秒數改了:字幕進行中馬上套用(v2.4.0)
+chrome.storage.onChanged.addListener(async (c, area) => {
+  if (area !== 'local' || !(c.precise || c.preciseWait) || !(await hasOffscreen())) return;
+  const { precise, preciseWait } = await lcLoad();
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'precise', precise, preciseWait }).catch(() => {});
+});
 
 // ---------- YouTube 字幕模式 ----------
 const isYouTubeWatch = url => /^https:\/\/(www|m)\.youtube\.com\/watch/.test(url || '');
@@ -174,20 +184,22 @@ async function stop(reason) {
 
 // ---------- 音量(每個分頁各自設定,0~600%)----------
 // 音量不是 100% 時擷取分頁聲音並放大 / 縮小;回到 100% 且沒做字幕就放掉擷取,分頁恢復原狀
+// 取得擷取用的 streamId;已經在擷取就不用(回傳 null)
+async function volStream(tabId) {
+  if (await offscreenHas(tabId)) return null;
+  const tab = await chrome.tabs.get(tabId);
+  if (!/^https?:/.test(tab.url || '')) throw new Error('此分頁無法調整音量(僅支援一般網頁)');
+  try { return await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }); }
+  catch (e) {
+    throw new Error(/active stream|already/i.test(e.message)
+      ? '這個分頁的聲音正被其他擴充功能使用(例如 Volume Master),請先關閉它在此分頁的音量調整'
+      : e.message);
+  }
+}
 async function volSet(tabId, vol) {
   vol = Math.max(0, Math.min(6, Math.round(Number(vol) * 100) / 100));
   await ensureOffscreen();
-  let streamId = null;
-  if (vol !== 1 && !(await offscreenHas(tabId))) {
-    const tab = await chrome.tabs.get(tabId);
-    if (!/^https?:/.test(tab.url || '')) throw new Error('此分頁無法調整音量(僅支援一般網頁)');
-    try { streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }); }
-    catch (e) {
-      throw new Error(/active stream|already/i.test(e.message)
-        ? '這個分頁的聲音正被其他擴充功能使用(例如 Volume Master),請先關閉它在此分頁的音量調整'
-        : e.message);
-    }
-  }
+  const streamId = vol !== 1 ? await volStream(tabId) : null;
   const r = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'volume', tabId, streamId, vol });
   if (!r || !r.ok) throw new Error((r && r.error) || '音量設定失敗');
   if (vol === 1) await chrome.storage.session.remove('vol_' + tabId);
@@ -199,32 +211,179 @@ async function volSet(tabId, vol) {
 }
 
 async function volGet(tabId) {
-  const o = await chrome.storage.session.get(['vol_' + tabId, 'volLost_' + tabId]);
+  const o = await chrome.storage.session.get(['vol_' + tabId, 'volLost_' + tabId, 'levLost_' + tabId]);
   const lost = o['volLost_' + tabId];
   if (o['vol_' + tabId] == null && lost) {
     // 擷取中斷過:打開選單時自動套用原本的音量(打開選單算使用者操作,可以重新擷取)
-    try { await volSet(tabId, lost); return { vol: lost, restored: true }; }
+    try { await volBack(tabId, lost, o['levLost_' + tabId]); return { vol: lost, restored: true }; }
     catch (e) { return { vol: 1, lost, error: e.message }; }
   }
   return { vol: o['vol_' + tabId] ?? 1 };
 }
-chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove(['vol_' + id, 'volLost_' + id]));
+chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove(['vol_' + id, 'volLost_' + id, 'lev_' + id, 'levLost_' + id, 'levTab_' + id]));
 
 // 擷取被中斷(分頁重新整理 / 換頁、Chrome 收回擷取等):先試著自動接回原本的音量;
 // 接不回來(Chrome 要求使用者操作過才能重新擷取)就記下來、在工具列圖示顯示「!」,下次打開選單時自動套用
-async function volLost(tabId, vol) {
-  await chrome.storage.session.remove('vol_' + tabId);
-  if (!(vol > 0 && vol !== 1)) return;
-  await chrome.storage.session.set({ ['volLost_' + tabId]: vol });
+async function volLost(tabId, vol, lev) {
+  await chrome.storage.session.remove(['vol_' + tabId, 'lev_' + tabId]);
+  lev = lev && lev.on ? lev : null;
+  if (!(vol > 0 && vol !== 1) && !lev) return;
+  await chrome.storage.session.set({ ['volLost_' + tabId]: vol, ['levLost_' + tabId]: lev });
   for (const wait of [800, 2500]) {
     await new Promise(r => setTimeout(r, wait));
     try { await chrome.tabs.get(tabId); } catch { return; }   // 分頁已關閉
-    try { await volSet(tabId, vol); return; } catch {}
+    try { await volBack(tabId, vol, lev); return; } catch {}
   }
   volBadge(tabId, true);
+}
+// 接回中斷前的音量與固定音量
+async function volBack(tabId, vol, lev) {
+  if (lev) await levelSet(tabId, lev);
+  await volSet(tabId, vol);
+  await chrome.storage.session.remove('levLost_' + tabId);
 }
 function volBadge(tabId, on) {
   chrome.action.setBadgeText({ tabId, text: on ? '!' : null }).catch(() => {});
   if (on) chrome.action.setBadgeBackgroundColor({ tabId, color: '#ef6c00' }).catch(() => {});
-  chrome.action.setTitle({ tabId, title: on ? '直播即時字幕:這個分頁的音量被重設為 100%,點開選單會自動恢復' : (chrome.runtime.getManifest().action?.default_title || chrome.runtime.getManifest().name) }).catch(() => {});
+  chrome.action.setTitle({ tabId, title: on ? '直播即時字幕:這個分頁的音量調整中斷了,點開選單會自動恢復' : (chrome.runtime.getManifest().action?.default_title || chrome.runtime.getManifest().name) }).catch(() => {});
 }
+
+// ---------- 固定音量(v2.3.0):自動調整到固定的響度,說話跟唱歌不會差太多 ----------
+// 要不要套用依序看:頻道(設定 volChans)> 網站(volSites)> 所有網頁(volAll),前面的有設定就用前面的,關閉也算(v2.6.0)
+//   volChans:[{ site, ids, name, on, target, mode }],新的在前,最多 300 個;volSites:[{ host, on, target, mode }],含子網域;volAll:{ on, target, mode }
+// 兩種做法(v2.6.0):網頁裡直接調整影片的聲音(volume-auto.js,不用點圖示);不能處理的網站、沒有影片的網頁用擷取分頁(要點過圖示)
+//   同一個分頁只用一種,已經在擷取就不在網頁裡調整
+// 讀不到頻道(YouTube 首頁等)時只用在這個分頁:session 的 levTab_<分頁>;lev_<分頁> = 擷取分頁時目前套用的設定
+const LEVEL_MIN = -30, LEVEL_MAX = -10;
+const levelNorm = o => ({ on: !!o.on, target: Math.max(LEVEL_MIN, Math.min(LEVEL_MAX, Math.round(Number(o.target)) || -18)), mode: o.mode === 'strong' ? 'strong' : 'std' });
+const hostOf = url => { try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.hostname.replace(/^www\./, '') : ''; } catch { return ''; } };
+// keys 比對用(設定頁可以用頻道名稱新增),ids 存檔用
+async function levelChan(tabId, url, tries = 2) {
+  if (urlChan(url).site === 'other') return null;   // 其他網站沒有頻道,用網站的設定
+  const c = await readChan(tabId, url, tries), ids = c.ids.map(chanId).filter(Boolean);
+  return ids.length ? { site: c.site, ids, keys: [...new Set([...ids, ...c.names.map(chanId)])].filter(Boolean), name: c.names[0] || c.ids[0] || '' } : null;
+}
+const levelFind = (list, ch) => ch && (Array.isArray(list) ? list : []).find(x => x && x.site === ch.site && (x.ids || []).some(i => (ch.keys || ch.ids).includes(i)));
+const levelSite = (list, host) => host && (Array.isArray(list) ? list : []).filter(x => x && x.host && (host === x.host || host.endsWith('.' + x.host))).sort((a, b) => b.host.length - a.host.length)[0];
+const captured = async tabId => (await offscreenHas(tabId)) ? (await chrome.storage.session.get('lev_' + tabId))['lev_' + tabId] : null;
+// 這個分頁該用的設定 → { level, from: tab / chan / site / all / '', chan, host, again 頁面上還讀不到頻道 }
+async function levelWant(tabId, url, tries = 1, frame = '') {
+  const s = await chrome.storage.local.get(['volChans', 'volSites', 'volAll', 'volLast']), host = hostOf(url), k = 'levTab_' + tabId;
+  const mine = (await chrome.storage.session.get(k))[k], chan = await levelChan(tabId, url, tries).catch(() => null);
+  const out = (o, from) => ({ level: levelNorm(o), from, chan, host, again: !chan && ['youtube', 'twitch', 'twitcasting'].includes(urlChan(url).site) });
+  const c = levelFind(s.volChans, chan); if (c) return out(c, 'chan');
+  if (!chan && mine && mine.host === host) return out(mine.level, 'tab');
+  const w = levelSite(s.volSites, host) || levelSite(s.volSites, hostOf(frame)); if (w) return out(w, 'site');
+  if (s.volAll && s.volAll.on) return out(s.volAll, 'all');
+  return out({ ...s.volLast, on: false }, '');
+}
+// 網頁裡的狀態:每個框架都問,挑正在播放、畫面最大的;沒有影片回傳 null
+async function levelInfo(tabId) {
+  const r = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => window.__lcVol ? window.__lcVol.info() : null }).catch(() => null);
+  return (r || []).map(x => x && x.result).filter(Boolean).sort((a, b) => b.play - a.play || b.area - a.area)[0] || null;
+}
+const levelAsk = tabId => chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => { window.__lcVol && window.__lcVol.ask(); } }).catch(() => {});
+// 網頁裡的程式問:這個分頁要不要套用
+async function levelPage(sender) {
+  const tab = sender.tab, s = await chrome.storage.local.get(['volChans', 'volSites', 'volAll', 'volBad']), k = 'levTab_' + tab.id;
+  const any = (s.volAll && s.volAll.on) || [...(s.volChans || []), ...(s.volSites || [])].some(x => x && x.on) || (await chrome.storage.session.get(k))[k];
+  if (!any || await captured(tab.id)) return { ok: true, level: null };
+  const w = await levelWant(tab.id, (await chrome.tabs.get(tab.id)).url || '', 1, sender.url || '');
+  const host = hostOf(sender.url || tab.url);
+  return { ok: true, level: w.level, short: w.from === 'all', again: w.again, bad: (s.volBad || []).includes(host) };
+}
+async function levelBad(sender) {
+  const host = hostOf(sender.url || ''), { volBad } = await chrome.storage.local.get('volBad');
+  if (host) await chrome.storage.local.set({ volBad: [...new Set([host, ...(volBad || [])])].slice(0, 200) });
+}
+// 設定改了(選單、設定頁):開著的網頁馬上重新判斷
+chrome.storage.onChanged.addListener(async (c, area) => {
+  if (area !== 'local' || !(c.volChans || c.volSites || c.volAll)) return;
+  for (const t of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] })) if (!t.discarded) levelAsk(t.id);
+});
+let levelLock = Promise.resolve();   // 連續調整時依順序寫入
+// 記到頻道;沒有頻道的網站記到網站
+function levelSave(ch, host, lv) {
+  return levelLock = levelLock.then(async () => {
+    const s = await chrome.storage.local.get(['volChans', 'volSites']), L = k => Array.isArray(s[k]) ? s[k] : [];
+    const out = { volLast: { target: lv.target, mode: lv.mode } };   // 新的頻道用最後一次的目標值與模式
+    if (ch) {
+      const old = levelFind(L('volChans'), ch);
+      out.volChans = [{ site: ch.site, ids: [...new Set([...ch.ids, ...(old ? old.ids : [])])], name: ch.name, ...lv }, ...L('volChans').filter(x => x !== old)].slice(0, 300);
+    } else {
+      const old = levelSite(L('volSites'), host);
+      out.volSites = [{ host: old ? old.host : host, ...lv }, ...L('volSites').filter(x => x !== old)].slice(0, 300);
+    }
+    await chrome.storage.local.set(out);
+  }).catch(() => {});
+}
+// v2.5.0 以前其他網站也記在 volChans(site = other,ids = 網域):搬到 volSites
+const levelMove = () => levelLock = levelLock.then(async () => {
+  const s = await chrome.storage.local.get(['volChans', 'volSites']), old = (Array.isArray(s.volChans) ? s.volChans : []).filter(x => x && x.site === 'other');
+  if (!old.length) return;
+  const sites = Array.isArray(s.volSites) ? s.volSites : [];
+  for (const x of old) for (const host of x.ids || []) if (!sites.some(y => y.host === host)) sites.push({ host, ...levelNorm(x) });
+  await chrome.storage.local.set({ volSites: sites, volChans: s.volChans.filter(x => !old.includes(x)) });
+}).catch(() => {});
+levelMove();
+// 工具列選單改設定:記下來,再用適合的做法套用
+async function levelUser(tabId, o) {
+  const lv = levelNorm(o), url = (await chrome.tabs.get(tabId)).url || '', chan = await levelChan(tabId, url).catch(() => null), host = hostOf(url);
+  const cap = await captured(tabId), info = await levelInfo(tabId), other = urlChan(url).site === 'other';
+  let r = {};
+  // 要先確定能套用再記(擷取失敗時不記)
+  if (cap || !info || info.state === 'bad') r = await levelSet(tabId, lv);
+  await chrome.storage.session.remove('levTab_' + tabId);
+  if (chan || (other && host)) await levelSave(chan, host, lv);
+  else { await chrome.storage.session.set({ ['levTab_' + tabId]: { host, level: lv } }); await levelAsk(tabId); }
+  return { ok: true, level: lv, ...r, chan: chan && chan.name, host, from: chan ? 'chan' : other ? 'site' : 'tab', page: r.ok ? null : (info && info.state) };
+}
+// 用擷取分頁的方式套用;hold = 關閉但保留擷取
+async function levelSet(tabId, o, { hold = false } = {}) {
+  const lv = levelNorm(o);
+  await ensureOffscreen();
+  const streamId = lv.on ? await volStream(tabId) : null;
+  const r = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'level', tabId, streamId, level: lv, hold });
+  if (!r || !r.ok) throw new Error((r && r.error) || '固定音量設定失敗');
+  if (lv.on || hold) await chrome.storage.session.set({ ['lev_' + tabId]: lv }); else await chrome.storage.session.remove('lev_' + tabId);
+  await chrome.storage.session.remove('levLost_' + tabId);
+  await closeOffscreenIfIdle();
+  return { ok: true, level: lv };
+}
+// 打開選單:目前的設定;該套用、但網頁裡不能處理的就擷取分頁(打開選單算使用者操作,可以擷取)
+async function levelGet(tabId) {
+  // 擷取已經不在(開始字幕失敗、offscreen 被關掉)時,記錄的狀態不算數
+  const cur = await captured(tabId), url = (await chrome.tabs.get(tabId)).url || '', w = await levelWant(tabId, url);
+  const info = cur ? null : await levelInfo(tabId);
+  const out = { ok: true, level: cur || w.level, chan: w.chan && w.chan.name, host: w.host, from: w.from || (w.chan ? 'chan' : urlChan(url).site === 'other' ? 'site' : 'tab'), page: info && info.state };
+  if (cur || !w.level.on || (info && info.state !== 'bad')) return out;
+  if (!info && w.from === 'all') return { ...out, page: 'wait' };   // 「所有網頁」只處理影片和直播,沒有影片就不擷取
+  try { out.level = (await levelSet(tabId, w.level)).level; out.auto = true; out.page = null; }
+  catch (e) { out.error = e.message; }
+  return out;
+}
+// 開始字幕:網頁裡沒有在調整的話,跟字幕共用同一份擷取一起套用;已經在調整就不動
+async function levelStart(tabId, url) {
+  if (await captured(tabId)) return null;
+  const w = await levelWant(tabId, url), info = w.level.on ? await levelInfo(tabId) : null;
+  if (!w.level.on || (info && info.state !== 'bad') || (!info && w.from === 'all')) return null;
+  await chrome.storage.session.set({ ['lev_' + tabId]: w.level });
+  return w.level;
+}
+// 同一個分頁換頻道:套用新頻道記住的設定;沒記住的就關閉(擷取留著,換回來時能自動開啟)
+const levelSeq = new Map();
+chrome.tabs.onUpdated.addListener(async (tabId, info) => {
+  if (!info.url) return;
+  const k = 'lev_' + tabId;
+  const my = Symbol(); levelSeq.set(tabId, my);
+  await new Promise(r => setTimeout(r, 3000));   // YouTube 換影片後,頁面上的頻道名稱要等一下才會更新
+  if (levelSeq.get(tabId) !== my) return;
+  levelSeq.delete(tabId);
+  await levelAsk(tabId);   // 網頁裡調整的:重新判斷(v2.6.0)
+  const cur = (await chrome.storage.session.get(k))[k];
+  if (!cur) return;
+  const w = await levelWant(tabId, info.url, 3);
+  if (w.again) return;   // 讀不到頻道:維持原狀
+  const want = w.from ? w.level : { ...cur, on: false };
+  if (JSON.stringify(levelNorm(want)) !== JSON.stringify(cur)) levelSet(tabId, want, { hold: true }).catch(() => {});
+});

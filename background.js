@@ -3,7 +3,7 @@
 //       → 服務回傳 partial/final → 這裡負責翻譯、保存歷史、轉發給內容腳本與側邊面板
 // 各主題的程式在 bg/(v1.32.0 拆出),全部共用同一個全域範圍;這個檔案只放共用狀態、字幕服務啟動與快捷鍵
 importScripts('defaults.js', 'glossary-data.js',
-  'bg/llama.js', 'bg/glossary.js', 'bg/engines.js', 'bg/history.js', 'bg/steps.js', 'bg/chat.js', 'bg/qt.js', 'bg/capture.js', 'bg/update.js', 'bg/control.js', 'bg/messages.js');
+  'bg/llama.js', 'bg/glossary.js', 'bg/engines.js', 'bg/history.js', 'bg/steps.js', 'bg/review.js', 'bg/chat.js', 'bg/qt.js', 'bg/capture.js', 'bg/update.js', 'bg/control.js', 'bg/messages.js');
 
 // 內建啟動本機 AI 時,翻譯、斷句、校正請求的模型名稱一律用「啟動時載入的模型」(設定頁會藏起上面的「模型」)
 const lcLoadRaw = lcLoad;
@@ -45,6 +45,7 @@ lcLoad = async () => {
 chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {});
 
 let state = { tabId: null, status: 'idle', text: '', startedAt: 0 };
+let rvEnding = false;   // 字幕停止後正在修正歷史紀錄
 let ctxLines = [];   // llama 翻譯用的上下文 [{src, tr}]
 
 // ---------- 狀態 ----------
@@ -57,7 +58,10 @@ async function setState(patch) {
   await ready;
   const off = s => s === 'idle' || s === 'error';
   // 字幕結束(停止、擷取中斷、開始失敗)都要排閒置關閉;以前只有按停止才會,中斷後本機模型會一直佔著顯示卡(v1.31.0)
-  if (off(patch.status) && !off(state.status)) scheduleLlamaIdle();
+  if (off(patch.status) && !off(state.status)) {
+    scheduleLlamaIdle();
+    rvEnding = true; rvFinish(state.tabId).catch(() => {}).finally(() => { rvEnding = false; });   // 修正歷史紀錄:把剩下的修完(v2.5.0)
+  }
   state = { ...state, ...patch };
   await chrome.storage.session.set({ lcState: state });
   const on = state.status === 'running' || state.status === 'connecting';
@@ -74,7 +78,7 @@ function broadcast(msg) {
 
 // ---------- 字幕服務(Native Messaging 啟動器) ----------
 const NATIVE_HOST = 'com.livecaption.server';
-const SERVER_VERSION = '1.13.1';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
+const SERVER_VERSION = '1.15.0';   // 須與 server\live_caption_server.py 的 SERVER_VERSION 相同
 
 // 啟動器沒有回應時最多等 60 秒(存檔搜尋、讀取可能在 NAS 上,等 180 秒),避免後面的動作一直卡住(v1.31.1)
 function nativeCmd(msg) {
@@ -169,7 +173,11 @@ chrome.commands.onCommand.addListener(async (cmd, tab) => {
 
 chrome.tabs.onRemoved.addListener(async id => {
   await ready;
+  // 還要修正歷史紀錄的(v2.5.0):修完才清掉(rvFinish)
+  const later = id === state.tabId && state.mode !== 'cc' && (state.status === 'running' || rvEnding) && ['live', 'end'].includes(rvMode(await lcLoad()));
+  if (later) rv.drop = id;
   if (id === state.tabId && state.status !== 'idle') stop('分頁已關閉');
   if (arch && arch.tabId === id) await archFlush().catch(() => {});   // 關閉分頁前先存檔
-  chrome.storage.session.remove(['hist_' + id, 'histPrev_' + id, 'archQ_' + id]);
+  if (later) return;
+  chrome.storage.session.remove(['hist_' + id, 'histPrev_' + id, 'archQ_' + id, 'rv_' + id, 'rvOld_' + id]);
 });

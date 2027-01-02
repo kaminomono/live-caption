@@ -13,7 +13,7 @@ FW_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "
 MODEL_DIR = os.path.join(FW_DIR, "models")
 DICT_DIR = os.path.join(FW_DIR, "dicts")
 CONFIG_PATH = os.path.join(HERE, "server_config.json")
-SERVER_VERSION = "1.13.1"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
+SERVER_VERSION = "1.15.0"   # 擴充功能比對此版本,不符時自動重啟服務(避免更新後仍跑舊程式)
 SR = 16000
 
 DEFAULT_CONFIG = {
@@ -1245,6 +1245,98 @@ def loop_watchdog(loop):
     threading.Thread(target=watch, daemon=True).start()
 
 
+# ---------- 精準優先(v2.4.0):等句子講完再送出 ----------
+# 說話常在句子中間停頓(「今日は…えっと…ゲームを」),停頓就切開的話,每一段都太短,辨識、校正、翻譯都容易錯。
+# 停頓時先看文字像不像講完了;不像就多等一下,等到下一段就連同前面的聲音整句重新辨識。
+#   多等的時間由停頓的長度算(秒),參考實際直播的停頓:沒講完的句子,下一段約六成在 1.5 秒內、八成在 2.5 秒內接上
+W_DONE, W_NOUN, W_CLAUSE, W_OPEN = 0.0, 0.5, 1.2, 2.0
+_TAIL = re.compile(r"[\s、。，,.!！?？…・「」『』()（）♪ー〜~]+$")
+# 開頭話、還在想的時候說的話:後面一定還有
+_FILLER = re.compile(r"(^|[、。，,.!！?？\s])(あの+|えっ?と|ええ?と|えと|その|この|こう|なんか|なんていうか|まあ?|で|んで|じゃあ?|だから|なので|でも|けど|そして|それで|それから|あと|ただ|しかも|例えば|たとえば|っていうか|ていうか)$")
+_OPEN = re.compile(r"(を|へ|には|では|とは|にも|でも|って|とか|という|っていう|みたいな|ような|も(?<!かも)(?<!ども)(?<!うも)|[はとに])$")
+_GREET = re.compile(r"(こんにちは|こんばんは|[はハ]{2,}|あはは?|ちょっと|こと|ありがと|本当に|ほんとに|マジに)$")
+_CLAUSE = re.compile(r"(けど|けれど|けども|けれども|から|ので|のに|たら|だら|れば|なら|ながら|たり|だり|つつ|まで|より|こと|とき|時|ため|ちょっと|本当に|ほんとに|[すたいるうくむぬぐつぶ]し|て|[んい]で)$")
+_NO_END = re.compile(r"[たるいうなんくすつぬむぐぶ]の$")       # 「どうしたの」「そうなの」:講完了
+_GA_END = re.compile(r"(です|ます|でした|ました|[ただいるうくすつぬむぐぶ])が$")   # 「〜ですが」
+# 確定是句尾的說法:在很短的換氣處切開時才用(「難しい」「買った」後面可能還接名詞,不算)
+_FIRM = re.compile(r"(です|ます|でした|ました|ません|ましょう|でしょう|ください|下さい|だろう|じゃん|んだ|(?<![んいっ])だ)(よ|ね|か|な|わ|ねえ|よね|よな|けどね)?$|[たるいうくぐすつぬぶむだの](よ|よね|よな|かな|わ|ぞ|もん|んだ|っけ)$|(ありがとう|ございます|だよね|だよな|かな|かも)$")
+_NOUN = re.compile(r"[一-龯々ァ-ヶ0-9０-９A-Za-z]$")
+
+
+def more_wait(text, lang):
+    """文字停在這裡時,還要多等幾秒才算講完;0 = 看起來已經講完"""
+    raw = (text or "").strip()
+    if not raw or raw[-1] in "?？!！": return W_DONE
+    t = _TAIL.sub("", raw)
+    if not t: return W_DONE
+    if lang == "ja" or re.search(r"[ぁ-んァ-ヶ]", t):
+        # 辨識模型幾乎每一段都會自己加「。」,不能當成講完的依據,只看文字
+        if _FILLER.search(t): return W_OPEN
+        # 「〜からね」「〜てさ」「〜はね」:語氣詞前面還是沒講完的樣子(「いいよね」「そうだね」不算)
+        s = re.sub(r"(?<=[はがをにでともてしらどの])[ねさ][ーぇえぁあ]*$", "", t) if not re.search(r"(かも|です|だ)[ねさ]$", t) else t
+        cut = s != t
+        if _GREET.search(s) and not _CLAUSE.search(s): return W_DONE
+        if _GA_END.search(s) or (_CLAUSE.search(s) and not re.search(r"(では|には)$", s)): return W_CLAUSE
+        if s.endswith("の"): return W_DONE if _NO_END.search(s) and not cut else W_OPEN
+        if _OPEN.search(s) or s[-1] in "がで": return W_OPEN
+        # 「今日さ」「昨日ね」:後面還有;「ハハハ」「ランラン」這種重複的聲音已經結束
+        if re.search(r"[一-龯々ァ-ヶ][ねさ]$", s): return W_CLAUSE
+        if re.search(r"(.{1,3})\1$|[wｗ]$", s): return W_DONE
+        return W_NOUN if _NOUN.search(s) else W_DONE
+    if raw[-1] in "，、,;:": return W_OPEN
+    if lang in ("zh", "yue") or re.search(r"[一-龯]$", t):
+        return W_OPEN if re.search(r"(的|和|跟|但|但是|是|在|就|因為|因为|所以|然後|然后|如果|那個|那个)$", t) else W_DONE
+    if lang == "ko": return W_CLAUSE if re.search(r"(고|서|는데|지만|면|은|는|이|가|을|를)$", t) else W_DONE
+    return W_OPEN if re.search(r"\b(and|but|or|so|because|the|a|an|to|of|in|on|with|that|if|when|for|my|your|is|are|uh|um)$", t, re.I) else W_DONE
+
+
+async def heard_at(sess, buf, base, s0, end, pad):
+    """說到 end(buf 的位置)為止的文字,用來判斷講完了沒;剛好有涵蓋到那裡的暫定辨識就直接用"""
+    h = sess.heard
+    if h and h[0] == base + s0 and h[1] >= base + end + pad // 2 and h[2] <= base + end: return h[3]
+    a = buf[max(0, s0 - pad):min(len(buf), end + pad)]
+    try: return (await infer(sess, transcribe, a, sess, False, audio_sec=len(a) / SR))[0]
+    except Exception: return ""
+
+
+async def find_cut(sess, buf, base, segs, pad, sil, maxn, thr):
+    """精準優先:決定現在要不要送出,回傳 (切在 buf 的哪裡, 人聲片段);還要等時位置是 None"""
+    n, s0, e_last = len(buf), segs[0][0], segs[-1][1]
+    extra, tail = sess.extra, n - e_last
+    same = int(0.2 * SR)     # 每次重新偵測,結尾位置會差一點點
+    if tail >= sil:
+        p = sess.pauses[-1] if sess.pauses else None
+        if not p or abs(p[0] - base - e_last) > same:
+            text = await heard_at(sess, buf, base, s0, e_last, pad)
+            p = [base + e_last, min(more_wait(text, sess.language), extra), len(re.sub(r"[\W_]+", "", text))]
+            sess.pauses.append(p)
+        if tail >= sil + p[1] * SR: return e_last, segs
+    # 從「原本會送出的時間」算起,最多多等 extra 秒;只有幾個字的開頭話(「で、」「えっと」)跟後面算同一句
+    first = next((p for p in sess.pauses if p[2] > 6), None)
+    if first and n - (first[0] - base) - sil >= extra * SR:
+        w = min(p[1] for p in sess.pauses)
+        return [p for p in sess.pauses if p[1] == w][-1][0] - base, segs      # 最像講完的停頓;一樣的話取最後一個
+    span = n - s0
+    if span >= maxn * 0.8:
+        # 一直講沒有停:在短暫的換氣處(0.2 秒以上)找確定講完的地方,不要黏成一大段;
+        # 超過上限後再等 extra 秒還是找不到,就切在最像的那個
+        best = None
+        fine = [x for x in await infer(sess, vad_segments, buf, 400, thr) if x[1] > s0]
+        for (_, e), (s, _) in list(zip(fine, fine[1:]))[-8:]:
+            if e - s0 < 2 * SR: continue
+            k = next((g for g in sess.gaps if abs(g[0] - base - e) <= same), None)
+            if not k:
+                text = await heard_at(sess, buf, base, s0, e, min(pad, (s - e) // 2))
+                w = more_wait(text, sess.language)
+                if w == W_DONE and re.search(r"[ぁ-んァ-ヶ]", text) and not _FIRM.search(_TAIL.sub("", text)): w = W_NOUN
+                k = [base + e, w]
+                sess.gaps.append(k)
+            if best is None or k[1] <= best[1]: best = (e, k[1])
+        if best and best[1] == W_DONE: return best[0], fine
+        if span >= maxn + extra * SR: return (best[0], fine) if best else (n, segs)
+    return None, segs
+
+
 # ---------- 連線工作階段 ----------
 class Session:
     def __init__(self, ws, opt):
@@ -1267,6 +1359,12 @@ class Session:
         self.prev_text = ""
         self.gver = -1          # 已送給擴充功能的術語版本
         self.last_partial = 0.0
+        # 精準優先(v2.4.0):最多多等幾秒(0 = 關閉);pauses = 這一句裡已經過去的停頓 [位置, 還要等幾秒, 字數],gaps = 換氣處 [位置, 還要等幾秒]
+        self.extra = self.extra_of(opt.get("precise"))
+        self.pauses, self.gaps = [], []
+        self.start = None       # 這一句的開頭位置
+        self.heard = None       # 最近一次暫定辨識 (開頭, 結尾, 最後說話的位置, 文字)
+        self.floor = 0         # 上一段送辨識的結尾:下一段不從這之前開始,切開處的字才不會重複(v2.2.0)
         self.la = LocalAgreement()
         self.haas_keywords = bool(opt.get("haas_keywords", True))
         self.haas_mode = opt.get("haas_mode") or ""            # verbatim 逐字 / intended 去除贅詞(Haas-ja-v1.5)
@@ -1289,6 +1387,11 @@ class Session:
         self.last_audio = None
         self.uid = uuid.uuid4().hex[:8]
         self.loop = asyncio.get_running_loop()
+
+    @staticmethod
+    def extra_of(v):
+        try: return max(0.0, min(10.0, float(v or 0)))
+        except (TypeError, ValueError): return 0.0
 
     def notify_error(self, msg):
         # 推論執行緒裡也能送錯誤訊息
@@ -1377,6 +1480,10 @@ async def processor(sess):
         except Exception as e:
             await send(sess.ws, type="error", msg=f"VAD 失敗: {e}")
             continue
+        # 正在等後半句:音量調整後,前半句可能變成偵測不到,位置要照原本的,不然前面會被丟掉
+        if sess.pauses and (not segs or segs[0][0] > sess.start - base + int(0.2 * SR)):
+            e0 = sess.pauses[-1][0] - base
+            segs = [(max(0, sess.start - base), e0)] + [x for x in segs if x[0] >= e0]
         if not segs:
             # 唱歌 / 背景音樂很大聲時 VAD 常判斷不到人聲:持續有聲音就先累積,滿一段直接送辨識
             if sess.music and sound_ratio(raw[-int(2 * SR):], sess.lev.level) >= 0.6:
@@ -1401,14 +1508,20 @@ async def processor(sess):
         tail = n - e_last
         span = n - s0
         cut = None
-        if tail >= sil:
+        if sess.extra:
+            if not sess.pauses: sess.start = base + s0
+            cut, segs = await find_cut(sess, buf, base, segs, pad, sil, maxn, thr)
+        elif tail >= sil:
             cut = e_last
         elif span >= maxn:
             # 句子過長:在最後一個停頓切開;沒有停頓就直接整段送出
             cut = segs[-2][1] if len(segs) >= 2 and segs[-2][1] - s0 > 2 * SR else n
         if cut is not None:
-            a = max(0, s0 - pad)
-            b = min(n, cut + pad)
+            a = max(0, s0 - pad, min(s0, sess.floor - base))
+            # 說話中被切開:後面還有話,兩段之間的停頓各分一半(以前各多留 0.2 秒,停頓短時會重複幾個字)
+            rest = next((s for s, _ in segs if s >= cut), None)
+            b = min(n, cut + pad) if rest is None else min(cut + pad, (cut + rest) // 2)
+            sess.floor = base + b
             chunk = buf[a:b]
             speech_sec = sum(min(e, cut) - st for st, e in segs if st < cut) / SR
             t0 = time.time()
@@ -1420,6 +1533,15 @@ async def processor(sess):
             else:
                 sess.fails = 0
             await check_speed(sess, time.time() - t0, len(chunk) / SR)
+            # 後半段先辨識好,跟正式字幕一起送,畫面上的後半句才不會先消失、等下一次辨識才回來(v2.2.0)
+            ahead = ""
+            if rest is not None and sess.partial and n - rest >= int(0.6 * SR):
+                try:
+                    more = buf[max(b, rest - pad):]
+                    ahead, _ = await infer(sess, transcribe, more, sess, False, audio_sec=len(more) / SR)
+                    if is_garbage(ahead, len(more) / SR): ahead = ""
+                except Exception:
+                    ahead = ""
             sess.seq += 1
             sess.la.reset()
             await push_glossary(sess)
@@ -1427,17 +1549,23 @@ async def processor(sess):
                 suggest_scan(sess, text)
                 sess.prev_text = text
                 await send(sess.ws, type="final", id=sess.seq, text=text, lang=lang,
-                           start=round((base + a) / SR, 2), end=round((base + b) / SR, 2),
+                           start=round((base + a) / SR, 2), end=round((base + b) / SR, 2), whole=bool(sess.extra),
                            clip=sess.keep_clip(sess.seq), sep=sess.last_sep)
             else:
                 await send(sess.ws, type="partial", id=sess.seq, text="")
+            if ahead:
+                await send(sess.ws, type="partial", id=sess.seq + 1, text=ahead, stable=sess.la.update(ahead))
             trim(sess, base, cut); last_len = len(sess.buf)
+            sess.pauses = [p for p in sess.pauses if p[0] > base + cut + int(0.2 * SR)]   # 切在中間時,後面的停頓留給下一句
+            sess.gaps = [g for g in sess.gaps if g[0] > base + cut + int(0.2 * SR)]
+            sess.start, sess.heard = base + (rest if rest is not None else n), None
             sess.last_partial = time.time()
-        elif sess.partial and time.time() - sess.last_partial >= partial_interval() and span >= int(0.6 * SR):
+        elif sess.partial and (not sess.extra or tail < sil) and time.time() - sess.last_partial >= partial_interval() and span >= int(0.6 * SR):
             sess.last_partial = time.time()
             chunk = buf[max(0, s0 - pad):]
             try:
                 text, _ = await infer(sess, transcribe, chunk, sess, False, audio_sec=len(chunk) / SR)
+                sess.heard = (base + s0, base + n, base + e_last, text)
                 if text and not is_garbage(text, len(chunk) / SR):
                     stable = sess.la.update(text)
                     await send(sess.ws, type="partial", id=sess.seq + 1, text=text, stable=stable)
@@ -1636,6 +1764,9 @@ async def handle(ws, used):
                         await push_glossary(sess)
                     except Exception as e:
                         log(f"讀取頻道字典失敗: {e}")
+            elif m.get("type") == "precise":
+                # 精準優先的開關或秒數改了:馬上套用,不用重新開始字幕(v2.4.0)
+                if sess: sess.extra = Session.extra_of(m.get("extra"))
             elif m.get("type") == "ping":
                 await send(ws, type="pong")
             elif m.get("type") == "clip":

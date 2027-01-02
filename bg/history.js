@@ -166,6 +166,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (rel.join('/') === arch.rel.join('/')) return;
   const old = arch, now = Date.now();
   old.until = now;
+  await rvKeepOld(old);   // 之後修正前一部影片的句子時還要用(v2.5.0)
   await archFlush(old).catch(() => {});
   setTimeout(() => archFlush(old).catch(() => {}), 5000);   // 換頁時還在翻譯的最後幾句,翻完再補存
   arch = { tabId, rel, name: archName(now), url: info.url, title: tab.title || '', startedAt: now, since: now, channel: '' };

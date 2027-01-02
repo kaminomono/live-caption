@@ -90,12 +90,24 @@ function ctxFor(text, set) {
   let n = Math.max(0, set.trContext | 0);
   const len = String(text || '').replace(/[\s\p{P}\p{S}]/gu, '').length;
   if (len <= 6) n = 0; else if (len <= 15) n = Math.min(n, 1);
-  return n ? ctxLines.slice(-n) : [];   // slice(-0) 會取全部,0 句要明確給空陣列
+  // PLaMo 看到「うん。→ 嗯。」這種很短的前文,下一句不管多長都可能只回「嗯。」:太短的句子不拿來當前文(v2.2.0)
+  const lines = set.__ctx || ctxLines;   // 修正歷史紀錄時用那一句自己的前文(v2.5.0)
+  const src = set.llamaPreset === 'plamo' ? lines.filter(p => coreLen(p.src) > 6) : lines;
+  return n ? src.slice(-n) : [];   // slice(-0) 會取全部,0 句要明確給空陣列
+}
+const coreOf = s => String(s || '').replace(/[\s\p{P}\p{S}]/gu, '');
+const coreLen = s => [...coreOf(s)].length;
+// 譯文是不是漏掉了內容(v2.2.0):照抄上一句的譯文,或日文 / 中文長句翻得異常短(正常約為原文的 0.5~1 倍)
+function trLost(text, tr, lang, set) {
+  const src = coreOf(text), out = coreOf(tr), prev = (set.__ctx || ctxLines).at(-1);
+  if (!out) return false;
+  if (prev && coreOf(prev.tr) === out && coreOf(prev.src) !== src && coreLen(text) >= coreLen(prev.src) + 4) return true;
+  return coreLen(text) >= 15 && coreLen(tr) < coreLen(text) * 0.25 && noSpaceLang(lang, text) && noSpaceLang(langBase(set.targetLang), tr);
 }
 // 譯文開頭或結尾整句重複了前一兩句的譯文 → 拿掉(模型把前文也翻進來)
-function dropPrevEcho(tr) {
+function dropPrevEcho(tr, lines = ctxLines) {
   let t = String(tr || '');
-  for (const p of ctxLines.slice(-2).reverse()) {
+  for (const p of lines.slice(-2).reverse()) {
     const q = String(p.tr || '').trim();
     if (q.length < 4 || t.length <= q.length + 1) continue;
     if (t.startsWith(q)) t = t.slice(q.length).replace(/^[\s,，、。.!！?？]+/, '');
@@ -428,7 +440,7 @@ const ENGINE_NAME = { llama: '本機 llama', api: 'API', deepl: 'DeepL' };
 const trCache = new Map();
 const CACHE_MAX = 300;
 // 跟譯文無關的設定(字幕樣式、懸浮框 / 懸浮球位置、存檔、更新檢查等)變動時不用清(v1.31.2)
-const trKeep = k => !(k in LC_DEFAULTS) || (CFG_PAGE.includes(k) && k !== 'targetLang') || /^(archive|term|qtB|qtIn|gameWikis|chatRate|idleMin|showConsole|updateCheck)/.test(k);
+const trKeep = k => !(k in LC_DEFAULTS) || (CFG_PAGE.includes(k) && k !== 'targetLang') || /^(archive|term|qtB|qtIn|gameWikis|chatRate|vol[A-Z]|precise|histFix|idleMin|showConsole|updateCheck)/.test(k);
 chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && Object.keys(c).some(k => !trKeep(k))) trCache.clear(); });
 function cacheKey(text, lang, set) {
   const preset = set.engine === 'api' ? set.apiProvider + set.apiPreset + (set[lcApiModelKey(set.apiProvider)] || '') : set.engine === 'llama' ? set.llamaModel + set.llamaPreset : '';
@@ -473,8 +485,13 @@ async function translateUncached(text, lang, set) {
   const fn = { llama: llamaTranslate, api: apiTranslate, deepl: deeplTranslate }[set.engine];
   if (fn) {
     try {
-      const r = await fn(text, lang, set);
-      if (r.tr && fn !== deeplTranslate && !set.__chat) r.tr = dropPrevEcho(r.tr);   // 聊天室、輸入 / 選取翻譯沒帶字幕前文,不能拿字幕的譯文來比對
+      let r = await fn(text, lang, set);
+      // 本機翻譯模型漏掉內容時,不帶前文重翻一次,採用比較完整的那個(v2.2.0);重翻失敗就用原本的
+      if (!set.__chat && set.trContext > 0 && fn === llamaTranslate && !correct && trLost(text, r.tr, lang, set)) {
+        const again = await fn(text, lang, { ...set, trContext: 0 }).catch(() => null);
+        if (again && coreLen(again.tr) > coreLen(r.tr)) r = again;
+      }
+      if (r.tr && fn !== deeplTranslate && !set.__chat) r.tr = dropPrevEcho(r.tr, set.__ctx);   // 聊天室、輸入 / 選取翻譯沒帶字幕前文,不能拿字幕的譯文來比對
       if (same && set.skipSameLang) r.tr = '';      // 同語言只做校正
       // 簡轉繁 + 台灣用語(需字幕服務的 OpenCC;服務沒開就維持原文字)
       if (set.s2tPost && set.targetLang === 'zh-TW') {

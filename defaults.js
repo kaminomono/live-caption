@@ -20,9 +20,15 @@ const LC_DEFAULTS = {
   context: false,            // 參考前一句(較連貫,但較易幻覺)
   silenceMs: 600,            // 停頓多久視為一句結束
   maxSec: 12,                // 單句最長秒數
+  precise: true,             // 精準優先(v2.4.0):停頓時句子看起來還沒講完就多等一下,等到後半句再整句一起辨識
+  preciseWait: 5,            // 精準優先:每句最多多等幾秒
   vadThreshold: 0.5,
   agc: true,                 // 辨識用自動增益:小聲、忽大忽小時自動放大(只影響辨識,不影響聽到的音量)
   music: true,               // 唱歌 / 背景音樂蓋過人聲、VAD 判斷不到時,仍定期送辨識(結果較嚴格過濾)
+  volChans: [],              // 固定音量(v2.3.0):每個頻道記住的設定 [{ site, ids, name, on, target, mode }]
+  volSites: [],              // 固定音量:每個網站的設定 [{ host, on, target, mode }](v2.6.0)
+  volAll: { on: false, target: -18, mode: 'std' },   // 固定音量:所有網頁(只有影片和直播;v2.6.0)
+  volLast: { target: -18, mode: 'std' },   // 固定音量:新的頻道先用這個(= 最後一次設定的)
   sepMode: 'off',            // 人聲分離(v1.19.0):off 關閉 / auto 偵測到背景音樂時 / on 每句都分離
 
   // YouTube 影片字幕模式
@@ -77,6 +83,8 @@ const LC_DEFAULTS = {
   fixAi: 'llama',
   fixModel: '',
   fixUrl: '',
+  histFix: 'auto',           // 歷史紀錄用更多前後文修正(v2.5.0):auto 校正用本機 AI 時 = live、雲端 API 時 = off / live 直播中在背景修 / end 停止字幕後一次修完 / off
+  histFixFile: '',           // 停止字幕後修正用的模型檔(內建啟動;空白 = 跟校正相同),字幕停止後才載入,用完關閉
   apiPreset: 'generic',      // generic 翻譯 / correct 校正+翻譯
   deeplKey: '',
   skipSameLang: true,

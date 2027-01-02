@@ -71,8 +71,17 @@ async function reload() {
   $('list').appendChild(prev);
   for (const e of entries) $('list').appendChild(row(e));
   await loadPrev();
+  showReview(await chrome.runtime.sendMessage({ type: 'reviewState' }));
   scroll();
 }
+
+// 字幕停止後修正歷史紀錄的進度(v2.5.0)
+function showReview(r) {
+  const on = !!(r && r.ok && r.final);
+  $('review').style.display = on ? '' : 'none';
+  if (on) $('reviewText').textContent = r.total ? `依前後文修正歷史紀錄中:${r.done} / ${r.total} 句,改了 ${r.fixed} 句` : '準備修正歷史紀錄…';
+}
+$('reviewStop').onclick = () => chrome.runtime.sendMessage({ type: 'reviewStop' });
 
 // 上一場的紀錄(同一個網址,從存檔讀回):預設收合,點標題展開;不會匯出、不會寫進這一場的存檔
 let prevOpen = false;
@@ -112,7 +121,7 @@ chrome.runtime.onMessage.addListener(m => {
     entries.push(m.entry);
     const keep = nearBottom();
     $('list').appendChild(row(m.entry));
-    clearPartial();
+    if (!(pvId > m.entry.id)) clearPartial();   // 下一句的暫定文字可能先到,不要一起清掉(v2.2.0)
     if (keep) scroll();
   } else if (m.type === 'entry-merge') {
     // 斷句:同一句被停頓切成好幾段,合併成第一段
@@ -128,7 +137,10 @@ chrome.runtime.onMessage.addListener(m => {
       if (i >= 0) entries.splice(i, 1);
       $('list').querySelector(`[data-id="${id}"]`)?.remove();
     }
+  } else if (m.type === 'review') {
+    showReview(m);
   } else if (m.type === 'entry-update') {
+    if (m.tabId != null && (!state || m.tabId !== state.tabId)) return;   // 修正歷史紀錄(v2.5.0):不是這個分頁的
     const e = entries.find(x => x.id === m.id);
     if (e) { e.tr = m.tr; e.fix = m.fix; e.err = m.err; e.note = m.note; const d = $('list').querySelector(`[data-id="${m.id}"]`); if (d) fillTr(d, e); }
   } else if (m.type === 'partial') {

@@ -3300,11 +3300,11 @@
      "max_tokens": 300,
      "messages": [
       {
-       "content": "始めます。",
+       "content": "今日は配信を始めます",
        "role": "user"
       },
       {
-       "content": "譯<始めます。>",
+       "content": "譯<今日は配信を始めます>",
        "role": "assistant"
       },
       {
@@ -3540,11 +3540,11 @@
      "max_tokens": 300,
      "messages": [
       {
-       "content": "始めます。",
+       "content": "今日は配信を始めます",
        "role": "user"
       },
       {
-       "content": "譯<始めます。>",
+       "content": "譯<今日は配信を始めます>",
        "role": "assistant"
       },
       {

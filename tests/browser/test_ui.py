@@ -140,6 +140,64 @@ def test_overlay_resize(b):
     r, n = drag(0, 0, 40, 10, 1); eq(n, [r[0] + 40, r[1] + 10, r[2], r[3]], "譯文框左上角"); until(lambda: pg.wait_for_timeout(50) or b.get("floatRect2").get("floatRect2"), "記住譯文框的位置")
 
 
+def test_level(b):
+    """固定音量:真的會壓低太大的聲音、每個頻道各自記住、打開選單自動套用、換頻道、關閉後放掉擷取;字幕用的聲音不變"""
+    # offscreen 用一般分頁代替,分頁的聲音換成振盪器(1 kHz,-8 dB)
+    off = b.open("offscreen.html"); off.mouse.click(5, 5); off.evaluate("""() => { navigator.mediaDevices.getUserMedia = async () => { const a = new AudioContext(), o = a.createOscillator(), g = a.createGain(), d = a.createMediaStreamDestination();
+      o.frequency.value = 1000; g.gain.value = 0.4; o.connect(g); g.connect(d); o.start(); return d.stream; }; }""")
+    b.js("() => { hasOffscreen = async () => true; ensureOffscreen = closeOffscreen = async () => {}; chrome.tabCapture.getMediaStreamId = async () => { self.__cap = (self.__cap || 0) + 1; return 'x'; }; self.__rc = readChan; }")
+    a = b.site("https://www.twitch.tv/aaa", "<title>a</title>"); t = b.tab(a); pop = b.open("popup.html"); pop.wait_for_timeout(300)
+    def popup(tab):
+        pop.reload(); pop.wait_for_timeout(300); pop.evaluate("id => { tab = { id }; return chrome.runtime.sendMessage({ type: 'levelGet', tabId: id }).then(lvShow); }", tab)
+    db = lambda n, where="gain": off.evaluate("""([t, w]) => { const c = caps.get(t); if (!c) return null; const a = c.ctx.createAnalyser(); a.fftSize = 8192; c[w].connect(a);
+      return new Promise(r => setTimeout(() => { const x = new Float32Array(8192); a.getFloatTimeDomainData(x); c[w].disconnect(a); r(Math.round(10 * Math.log10(x.reduce((n, v) => n + v * v, 0) / x.length) + 3)); }, 400)); }""", [n, where])
+    on = lambda: pop.inner_text("#lvOn").startswith("✔"); chans = lambda: {c["ids"][0]: [c["on"], c["target"], c["mode"]] for c in b.get("volChans").get("volChans", [])}
+    popup(t); eq([on(), pop.is_visible("#lvRow"), off.evaluate("caps.size")], [False, False, 0], "預設關閉"); ok("aaa" in pop.inner_text("#lvMsg"), "顯示頻道")
+    pop.click("#lvOn"); until(lambda: pop.wait_for_timeout(50) or chans() == {"aaa": [True, -18, "std"]}, "記到頻道"); until(lambda: pop.wait_for_timeout(200) or abs(db(t) + 14) <= 1.5, "壓低(比目標大聲一些)", 8)
+    eq(db(t, "src"), -8, "給字幕的原始聲音不變"); until(lambda: pop.wait_for_timeout(100) or "壓低" in pop.inner_text("#lvMsg"), "顯示調整幅度"); ok(pop.evaluate("document.body.scrollWidth <= document.body.clientWidth"), "選單不能超出寬度")
+    pop.fill("#lvT", "-26"); pop.press("#lvT", "Enter"); until(lambda: pop.wait_for_timeout(200) or abs(db(t) + 21.5) <= 2.5, "改目標值", 8); pop.select_option("#lvMode", "strong"); until(lambda: pop.wait_for_timeout(50) or chans() == {"aaa": [True, -26, "strong"]}, "記住目標與模式")
+    b.send(dict(type="volSet", tabId=t, vol=.5)); until(lambda: pop.wait_for_timeout(100) or abs(db(t) + 27.5) <= 2, "音量滑桿照樣有效"); b.send(dict(type="volSet", tabId=t, vol=1)); eq(off.evaluate("caps.size"), 1, "音量回到 100% 時固定音量還在"); ok(abs(db(t) + 21.5) <= 2, "沒有中斷"); eq(b.js("__cap"), 1, "同一個分頁只擷取一次")
+    # 換到沒記住的頻道:回到原本的音量;換回來自動套用
+    b.js("() => { const f = setTimeout; self.setTimeout = (g, t, ...a) => f(g, t === 3000 ? 50 : t, ...a); }"); a.goto("https://www.twitch.tv/bbb"); until(lambda: pop.wait_for_timeout(100) or abs(db(t) + 8) <= 1, "沒記住的頻道不調整"); a.goto("https://www.twitch.tv/aaa"); until(lambda: pop.wait_for_timeout(100) or abs(db(t) + 21.5) <= 2, "換回來自動套用", 8)
+    # 擷取中斷:自動接回
+    off.evaluate("t => { const c = caps.get(t); c.stream.getAudioTracks()[0].dispatchEvent(new Event('ended')); }", t); until(lambda: pop.wait_for_timeout(100) or off.evaluate("caps.size") == 1 and abs(db(t) + 21.5) <= 2, "中斷後接回", 10)
+    popup(t); pop.click("#lvOn"); until(lambda: pop.wait_for_timeout(50) or off.evaluate("caps.size") == 0, "關閉後放掉擷取"); until(lambda: pop.wait_for_timeout(50) or chans()["aaa"][0] is False, "記住關閉")
+    # 另一個分頁開同一個頻道:打開選單就自動套用
+    b.send(dict(type="levelSet", tabId=t, level=dict(on=True, target=-26, mode="strong"))); c = b.site("https://www.twitch.tv/aaa?x=1", "<title>c</title>"); n = b.tab(c); popup(n); until(lambda: pop.wait_for_timeout(50) or on() and off.evaluate("n => caps.has(n)", n), "打開選單自動套用")
+    # 開始字幕時也會套用;首頁讀不到頻道時只用在分頁
+    eq(b.js("t => levelStart(t, 'https://www.twitch.tv/aaa')", b.tab(b.page)), dict(on=True, target=-26, mode="strong")); eq(b.js("t => levelStart(t, 'https://www.twitch.tv/zzz')", 99999), None)
+    h = b.site("https://www.twitch.tv/?h=1", "<title>h</title>"); r = b.send(dict(type="levelSet", tabId=b.tab(h), level=dict(on=True, target=99, mode="?"))); eq([r["level"], r["chan"], list(chans())], [dict(on=True, target=-10, mode="std"), None, ["aaa"]], "沒有頻道;超出範圍的值")
+
+
+def caption_page(b, **k):
+    """開一個網站並開始字幕;回傳 (頁面, 送訊息, 畫面上的字幕 [[原文, 譯文, 被切掉的高度], …])"""
+    b.set(**k); pg = b.site("https://lc-test.example/", FORM); t = b.tab(pg); b.js("t => setState({ tabId: t, status: 'running', mode: 'audio' })", t); pg.wait_for_selector(".lc-float", state="attached")
+    say = lambda type, **m: (b.js("m => broadcast(m)", dict(m, type=type)), pg.wait_for_timeout(120))
+    see = lambda: pg.evaluate("""[...document.querySelectorAll('.lc-float .lc-line')].map(e => { const t = c => (e.querySelector(c) || {}).textContent || '', r = e.getBoundingClientRect(), b = e.closest('.lc-body').getBoundingClientRect();
+      return [t('.lc-src'), t('.lc-tr'), Math.round(Math.max(0, b.top - r.top))]; })""")
+    return pg, say, see
+
+
+def test_caption_wait(b):
+    """字幕框:還沒翻好的句子不會被後面的擠掉;譯文看完才收起;合併太晚也會顯示;下一句的暫定文字不會被清掉"""
+    pg, say, see = caption_page(b, lines=2, holdSec=2); ent = lambda i, x: say("entry", entry=dict(id=i, text=x, tr=None)); up = lambda i, x: say("entry-update", id=i, tr=x, fix="", err="", note="")
+    for i, x in ((1, "一"), (2, "二"), (3, "三")): ent(i, x)
+    eq([x[0] for x in see()], ["一", "二", "三"], "第一句還沒翻好"); up(1, "譯一"); eq(see()[0][:2], ["一", "譯一"], "譯文出現"); up(2, "譯二"); up(3, "譯三")
+    until(lambda: pg.wait_for_timeout(50) or [x[1] for x in see()] == ["譯二", "譯三"], "看完後回到設定的句數", 3); until(lambda: pg.wait_for_timeout(50) or not see(), "超過停留時間收起", 5)
+    ent(4, "四"); pg.wait_for_timeout(3200); eq([x[0] for x in see()], ["四"], "等譯文時不計停留時間"); up(4, "譯四"); pg.wait_for_timeout(3200); eq(see(), [], "收起")
+    ent(6, "後半"); say("entry-merge", id=5, drop=[6], text="前半後半"); eq([x[0] for x in see()], ["前半後半"], "第一段已經收起時也要補回來"); up(5, "整句"); eq([x[:2] for x in see()], [["前半後半", "整句"]])
+    say("partial", id=8, text="下一句", stable=""); ent(7, "七"); eq([x[0] for x in see()][-2:], ["七", "下一句"], "下一句的暫定文字先到"); say("partial", id=9, text="九", stable=""); ent(9, "九"); eq([x[0] for x in see()][-1], "九", "這一句自己的暫定文字要清掉"); eq(sum(x[0] == "九" for x in see()), 1)
+
+
+def test_caption_fit(b):
+    """字幕框:長句放不下時縮小字級,不會被切掉;放得下時字級不變"""
+    pg, say, see = caption_page(b, lines=2, fontSize=26); size = lambda: pg.evaluate("parseFloat([...document.querySelectorAll('.lc-float .lc-tr')].at(-1).style.fontSize)")
+    say("entry", entry=dict(id=1, text="短い", tr="短句")); eq([size(), see()[0][2]], [26, 0], "短句")
+    J, Z = "ちょっと遅くなっちゃったけど、一緒に過ごす初めてのクリスマス幸せでした。" * 3, "雖然有點晚了,但一起度過的第一個聖誕節很幸福。" * 3
+    say("entry", entry=dict(id=2, text=J, tr=Z)); x = see(); eq([x[-1][:2], x[-1][2]], [[J, Z], 0], "長句要完整"); ok(size() < 26, "字級縮小"); eq([i[2] for i in x], [0] * len(x), "每一句都不能被切掉")
+    say("state", state=dict(status="running", text="")); say("entry", entry=dict(id=3, text="短い", tr="短句")); say("entry", entry=dict(id=4, text="短い", tr="短句")); until(lambda: pg.wait_for_timeout(100) or size() == 26, "之後恢復", 6)
+
+
 def click_ball(pg):
     p = until(lambda: pg.wait_for_timeout(50) or pg.evaluate(BALL), "懸浮球出現"); pg.mouse.click(p[0] + 14, p[1] + 14)
 

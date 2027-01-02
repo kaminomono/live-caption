@@ -47,10 +47,17 @@ const CMD = {
   testTranslate: { fail: FAIL, run: m => testTranslate(m).then(r => ({ ok: true, ...r })) },
   volGet: { run: m => volGet(m.tabId) },
   volSet: { fail: FAIL, run: m => volSet(m.tabId, m.vol) },
+  levelGet: { fail: FAIL, run: m => levelGet(m.tabId) },   // 固定音量(v2.3.0)
+  levelSet: { fail: FAIL, run: m => levelUser(m.tabId, m.level) },
+  levelInfo: { fail: FAIL, run: m => levelInfo(m.tabId) },   // 網頁裡調整時的狀態(v2.6.0)
+  levelPage: { page: true, fail: FAIL, run: (m, sender) => sender.tab ? levelPage(sender) : { ok: false } },
+  levelBad: { page: true, run: (m, sender) => { levelBad(sender); } },
   // 歷史面板與存檔
   getHistory: { ready: true, run: async m => { const k = 'hist_' + (m.tabId ?? state.tabId); return (await chrome.storage.session.get(k))[k] || []; } },
   getPrevHistory: { ready: true, run: async m => { const k = 'histPrev_' + (m.tabId ?? state.tabId); return (await chrome.storage.session.get(k))[k] || null; } },
   clearHistory: { run: m => chrome.storage.session.set({ ['hist_' + (m.tabId ?? state.tabId)]: [] }).then(() => ({ ok: true })) },
+  reviewState: { ready: true, run: () => rvState() },   // 修正歷史紀錄的進度(v2.5.0)
+  reviewStop: { fail: FAIL, run: () => rvAbort().then(() => ({ ok: true })) },
   openHistory: { fail: FAIL, run: m => openHistory(m.view) },
   openPanel: { fail: FAIL, run: m => chrome.sidePanel.open({ tabId: m.tabId }).then(() => ({ ok: true })) },
   archKey: { run: m => ({ rel: archKey(m.url || ''), cur: arch && arch.tabId === m.tabId ? arch : null }) },
@@ -121,7 +128,7 @@ const OFF_CMD = {
         chrome.runtime.sendMessage({ target: 'offscreen', type: 'restartDone' }).catch(() => {});
       });
   },
-  volEnded: m => { volLost(m.tabId, m.vol); },
+  volEnded: m => { volLost(m.tabId, m.vol, m.level); },
   glossary: m => {
     glossary = { terms: m.terms || [], names: m.names || [], games: m.games || [], chanDicts: m.chanDicts || [] }; trCache.clear(); chrome.storage.session.set({ lcGlossary: glossary });
     curChan.game = curGameName();   // 遊戲名詞更新後重新判斷目前的遊戲

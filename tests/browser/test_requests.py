@@ -41,7 +41,7 @@ def test_requests(b):
     # 斷句、校正、聽音重新辨識
     steps = {"規則斷句": dict(segMode="rule"), "AI斷句+校正": dict(segMode="ai", fixMode="ai"), "只有校正": dict(segMode="off", fixMode="ai"),
              "雲端校正": dict(segMode="off", fixMode="ai", fixAi="api"), "聽音": dict(segMode="off", fixMode="ai", fixAi="llama", recheckMode="llama")}
-    b.set(engine="llama", llamaPreset="plamo", llamaModel="plamo-3-translate", segModel="gemma", fixModel="gemma", recheckModel="gemma-audio", apiProvider="openai", segWait=.5)
+    b.set(engine="llama", llamaPreset="plamo", llamaModel="plamo-3-translate", segModel="gemma", fixModel="gemma", recheckModel="gemma-audio", apiProvider="openai", segWait=.5, histFix="off")   # 修正歷史紀錄的請求另外測(test_review_*),不混進來
     for k, (name, st) in enumerate(steps.items()):
         b.set(fixAi="llama", recheckMode="off"); b.set(**st); base = 9000 + 100 * k; got = []
         finals(b, [(base, "今日は配信を、"), (base + 1, "始めます。")])

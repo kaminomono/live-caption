@@ -50,6 +50,8 @@
       <option value="ja">日文</option><option value="auto">自動偵測</option><option value="zh">中文</option>
       <option value="en">英文</option><option value="ko">韓文</option><option value="yue">粵語</option>
     </select></div>
+  <div class="row"><label title="精準優先:句子還沒講完就多等一下,整句一起辨識;快速:一停頓就出字">辨識方式</label>
+    <select id="precise"><option value="1">精準優先(慢幾秒)</option><option value="0">快速</option></select></div>
   <div class="row"><label>翻譯</label>
     <select id="engine">
       <option value="google">Google 翻譯</option><option value="llama">本機 llama-server</option><option value="api">雲端 AI API</option><option value="deepl">DeepL</option><option value="off">不翻譯</option>
@@ -78,7 +80,15 @@
     <!-- 刻度:點數字直接跳到該音量 -->
     <div id="volTicks"></div>
   </div>
-  <div style="font-size:11px;color:#888;margin:-2px 0 6px">快速鍵:← → ±5%(Shift ±25%)、數字 0~6 → 0~600%</div>
+  <!-- 固定音量(v2.3.0):每個頻道各自記住 -->
+  <div class="row" style="margin-bottom:2px"><label title="自動調整到固定的響度:太大聲就壓低、太小聲就拉高。每個頻道、網站各自記住">固定音量</label>
+    <button id="lvOn" style="flex:1;width:auto;margin:0;padding:4px">-</button><button id="lvSet" title="固定音量設定:所有網頁、指定網站、指定頻道" style="width:auto;margin:0;padding:4px 8px">⚙</button></div>
+  <div class="row" id="lvRow" style="margin-top:0;margin-bottom:2px"><label></label>
+    <select id="lvMode" style="min-width:0" title="標準:說話跟唱歌拉近,保留歌曲裡的強弱。強:差距很小,適合夜間"><option value="std">標準</option><option value="strong">強(夜間)</option></select>
+    <input type="number" id="lvT" min="-30" max="-10" step="1" title="目標響度(LUFS),-30~-10;數字越大越大聲" style="width:44px;padding:2px 3px;text-align:right;font-size:12px;background:#2b2b2b;color:#eee;border:1px solid #555;border-radius:3px">
+    <span style="font-size:11px;color:#888">LUFS</span></div>
+  <div id="lvMsg" style="font-size:11px;color:#888;margin:0 0 6px;min-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+  <div style="font-size:11px;color:#888;margin:-2px 0 6px">音量快速鍵:← → ±5%(Shift ±25%)、數字 0~6 → 0~600%</div>
   <div id="volMsg" style="display:none;font-size:11px;color:#e57373;margin:-4px 0 6px"></div>
   <div class="row" style="margin:3px 0">
     <button id="panel" style="flex:2;margin:0">開啟歷史面板</button>

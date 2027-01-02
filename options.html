@@ -65,6 +65,13 @@
   @media (min-width: 1150px) { body.general #toc { display: block; } }
   #general h2 { scroll-margin-top: 72px; }
 
+  /* 固定音量的清單 */
+  .vList { margin: 0 0 10px 158px; max-height: 320px; overflow-y: auto; } .vList .hint { margin: 0; }
+  .vRow { display: flex; gap: 6px; align-items: center; padding: 3px 0; border-bottom: 1px solid #2a2a2a; }
+  .vName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vCtl { display: inline-flex; gap: 6px; align-items: center; }
+  .vRow select, .vCtl select { flex: 0 0 auto; } .vRow input.vT, .vCtl input.vT { flex: 0 0 54px; width: 54px; }
+
   /* 修正字典 */
   #dicts { display: none; height: calc(100vh - 48px); padding: 0; }
   #dicts.on { display: flex; }
@@ -194,6 +201,8 @@
 <div class="row"><label>參考前一句</label><input type="checkbox" id="context"><span class="hint" style="margin:0">句子較連貫,但較容易重複幻覺</span></div>
 <div class="row"><label>斷句停頓 (ms)</label><input type="number" id="silenceMs" min="200" max="2000" step="50"></div>
 <div class="hint">停頓超過此長度視為一句結束。越短出字越快,但句子越零碎。</div>
+<div class="row"><label>精準優先</label><input type="checkbox" id="precise"><span class="hint" style="margin:0">每句最多多等</span><input type="number" id="preciseWait" min="1" max="10" step="1" style="flex:0 0 60px"><span class="hint" style="margin:0">秒</span></div>
+<div class="hint">停頓時句子看起來還沒講完(「今日は…」「〜だけど…」),就等後半句再整句一起辨識;講完了會馬上送出。句子比較完整,辨識與翻譯都比較準,但字幕會慢一點。改了馬上生效。</div>
 <div class="row"><label>單句上限 (秒)</label><input type="number" id="maxSec" min="4" max="30" step="1"></div>
 <div class="row"><label>VAD 門檻</label><input type="number" id="vadThreshold" min="0.1" max="0.9" step="0.05"></div>
 <div class="hint">背景音樂大時調高(0.6~0.7)可減少誤判;歌回想抓歌詞可調低。開啟下面兩項後通常不必手動調整。</div>
@@ -353,7 +362,7 @@ Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;�
   <option value="rule">規則斷句(不用 AI)</option>
   <option value="ai">AI 斷句</option></select></div>
 <div class="hint" id="segModeHint"></div>
-<div class="row segOn"><label>最多等下一段</label><input type="number" id="segWait" min="0.5" max="5" step="0.5" style="flex:0 0 80px"><span class="hint" style="margin:0">秒;句子看起來還沒講完時等下一段接起來,越長句子越完整、字幕越慢</span></div>
+<div class="row segOn"><label>最多等下一段</label><input type="number" id="segWait" min="0.5" max="5" step="0.5" style="flex:0 0 80px"><span class="hint" style="margin:0">秒;句子看起來還沒講完時等下一段接起來,越長句子越完整、字幕越慢(開啟「精準優先」時已經等過,不會再等)</span></div>
 <div class="segAiBox">
   <div class="row"><label>AI 斷句使用</label><select id="segAi"><option value="llama">本機 AI</option><option value="api">雲端 API</option></select></div>
   <div class="row segPick"><label>模型</label><input type="text" id="segModel" list="segModelList" placeholder="空白 = 跟翻譯設定相同"><button class="gray stepList" data-step="seg">取得模型清單</button></div>
@@ -374,6 +383,16 @@ Ollama、LM Studio 等一次可能載入多個模型,<b>一定要選模型</b>;�
   <div class="hint">字幕顯示校正後的原文,側邊面板保留「辨識原文」對照;AI 改動超過一半的內容時不採用。</div>
 </div>
 <datalist id="fixModelList"></datalist>
+<div class="fixAiBox">
+  <div class="row"><label>修正歷史紀錄</label><select id="histFix">
+    <option value="auto">自動(本機 AI:直播中;雲端 API:不修正)</option>
+    <option value="live">直播中在背景修正(字幕優先)</option>
+    <option value="end">停止字幕後一次修完</option>
+    <option value="off">不修正</option></select></div>
+  <div class="row pick histOwn"><label>修正用的模型</label><select id="histFixFile"><option value="">(跟校正相同)</option></select></div>
+  <div class="hint">等後面幾句也講了,再拿標題、頻道、前 10 句、後 5 句一起看,找出聽錯的詞。改了就重新翻譯那一句,歷史面板與存檔一起更新,並保留原本的內容;畫面上的字幕不會變。
+每句會多問 AI 2～4 次,用雲端 API 時費用會增加。「停止字幕後一次修完」可以選較大的模型:停止後才載入,用完自動關閉;修完以前再開始字幕會中止。</div>
+</div>
 <div class="row"><label>聽音重新辨識</label><select id="recheckMode">
   <option value="off">關閉</option>
   <option value="llama">本機 AI(能聽聲音的模型)</option>
@@ -488,6 +507,21 @@ Gemini:用上方雲端 API 填的 Gemini API Key,只送可能聽錯的句子。<
 <div class="hint">點了懸浮球,輸入框的文字才會送到選擇的翻譯引擎(本機 AI 不會離開電腦);密碼、信箱、電話、信用卡、驗證碼欄位不會出現懸浮球。
 PLaMo、HY-MT 等純翻譯模型支援的語言有限,Sakura 只能日翻中,其他語言請改用 Google 或通用模型。</div>
 
+<h2 id="volume">固定音量</h2>
+<div class="hint">自動調整到固定的響度:太大聲就壓低、太小聲就拉高。開啟影片就自動套用,不用點擴充功能圖示。
+依序看<b>頻道 → 網站 → 所有網頁</b>,前面有設定就用前面的;想排除某個網站或頻道,加進清單後選「不使用」。工具列選單也可以開關,會記到目前的頻道或網站。</div>
+<div class="row"><label>所有網頁</label><input type="checkbox" id="volAllOn"><span id="volAll_" class="vCtl"></span><span class="hint" style="margin:0">只有影片和直播;一分鐘以內的短影音、網頁音效不處理</span></div>
+<div class="row"><label>指定網站</label><input type="text" id="volSiteIn" placeholder="網域,例如 nicovideo.jp(含子網域)"><button id="volSiteAdd">新增</button></div>
+<div class="row"><label></label><span id="volSiteMsg" class="msg"></span></div>
+<div id="volSites_" class="vList"></div>
+<div class="row"><label>指定頻道</label><select id="volChanSite" style="flex:0 0 110px"><option value="youtube">YouTube</option><option value="twitch">Twitch</option><option value="twitcasting">ツイキャス</option></select>
+  <input type="text" id="volChanIn" placeholder="頻道網址、@帳號或頻道名稱"><button id="volChanAdd">新增</button><button class="gray" id="volChanTab" title="讀取目前開著的直播分頁">從目前分頁帶入</button></div>
+<div class="row"><label></label><span id="volChanMsg" class="msg"></span></div>
+<div id="volChans_" class="vList"></div>
+<div class="hint">剛打開瀏覽器或新分頁時,Chrome 可能要先在網頁上點一下或按一個鍵才會套用。
+少數網站的影片有來源限制(例如影片檔放在別的網域、有版權保護),不能直接在網頁裡調整;在這些網站打開工具列選單就會改用擷取分頁的方式套用。
+直接在網頁裡調整時,字幕辨識聽到的是調整後的聲音。</div>
+
 <h2>字幕顯示</h2>
 <div class="row"><label>顯示字幕</label><input type="checkbox" id="overlay"></div>
 <div class="row"><label>顯示方式</label><select id="displayMode">
@@ -518,8 +552,8 @@ PLaMo、HY-MT 等純翻譯模型支援的語言有限,Sakura 只能日翻中,其
 <div class="row"><label>背景顏色</label><input type="color" id="bgColor"></div>
 <div class="row"><label>背景不透明度</label><input type="number" id="bgOpacity" min="0" max="1" step="0.05"></div>
 <div class="hint">只影響網頁內懸浮框;獨立懸浮視窗固定黑底。</div>
-<div class="row"><label>同時顯示句數</label><input type="number" id="lines" min="1" max="5"></div>
-<div class="row"><label>每句停留 (秒)</label><input type="number" id="holdSec" min="2" max="60"></div>
+<div class="row"><label>同時顯示句數</label><input type="number" id="lines" min="1" max="5"><span class="hint" style="margin:0">還沒翻好的句子會先留著,最多多 2 句</span></div>
+<div class="row"><label>每句停留 (秒)</label><input type="number" id="holdSec" min="2" max="60"><span class="hint" style="margin:0">從譯文出現開始算</span></div>
 
 <p class="hint" style="margin-left:0">快捷鍵可在 chrome://extensions/shortcuts 修改(Alt+Shift+P 為網頁內按鍵,固定不可改)。</p>
 </div>
@@ -559,6 +593,7 @@ PLaMo、HY-MT 等純翻譯模型支援的語言有限,Sakura 只能日翻中,其
 <script src="defaults.js"></script>
 <script src="srv.js"></script>
 <script src="options.js"></script>
+<script src="volume-settings.js"></script>
 <script src="game-search.js"></script>
 <script src="dict-editor.js"></script>
 </body></html>

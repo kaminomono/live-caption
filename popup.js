@@ -15,11 +15,13 @@ function showState(s) {
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const set = await lcLoad();
   $('language').value = set.language;
+  $('precise').value = set.precise ? '1' : '0';
   $('engine').value = set.translate ? set.engine : 'off';
   $('display').value = set.overlay ? set.displayMode : 'off';
   $('chat').value = set.chatTr ? set.chatMode : 'off';
   // 顯示目前執行中的版本;更新檔案後沒有在 chrome://extensions 重新載入時,這裡會是舊版本號
   $('ver').textContent = 'v' + chrome.runtime.getManifest().version;
+  // 先接回中斷的音量,再看固定音量(兩個都可能要擷取,不能同時)
   chrome.runtime.sendMessage({ type: 'volGet', tabId: tab.id }).then(r => {
     volShow(r && r.vol != null ? r.vol : 1);
     // 音量擷取中斷過(重新整理、換頁等):已自動恢復或恢復失敗都提示一下
@@ -27,10 +29,10 @@ function showState(s) {
       const m = $('volMsg');
       m.style.display = '';
       m.style.color = r.restored ? '#ffb74d' : '';
-      m.textContent = r.restored ? `音量擷取曾中斷,已自動恢復為 ${Math.round(r.vol * 100)}%`
+      m.textContent = r.restored ? (r.vol === 1 ? '固定音量曾中斷,已自動恢復' : `音量擷取曾中斷,已自動恢復為 ${Math.round(r.vol * 100)}%`)
         : `音量擷取中斷,自動恢復 ${Math.round(r.lost * 100)}% 失敗:${r.error}`;
     }
-  }).catch(() => {});
+  }).catch(() => {}).then(() => chrome.runtime.sendMessage({ type: 'levelGet', tabId: tab.id })).then(lvShow).catch(() => {});
   qtSend();
   // 字幕狀態先顯示,分頁開關失敗也不影響
   try { showState(await chrome.runtime.sendMessage({ type: 'getState' })); }
@@ -55,6 +57,7 @@ $('toggle').onclick = async () => {
   if (!r.ok) { $('status').className = 'error'; $('status').textContent = r.error; }
 };
 $('language').onchange = e => chrome.storage.local.set({ language: e.target.value });
+$('precise').onchange = e => chrome.storage.local.set({ precise: e.target.value === '1' });   // 字幕進行中也馬上套用
 $('engine').onchange = e => {
   const v = e.target.value;
   chrome.storage.local.set(v === 'off' ? { translate: false } : { translate: true, engine: v });
@@ -104,6 +107,50 @@ $('volReset').onclick = () => volTo(100);
 $('volTxt').onchange = e => volTo(e.target.value);
 $('volTxt').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); volTo(e.target.value); e.target.select(); } };
 $('volTxt').onfocus = e => e.target.select();
+// 固定音量(v2.3.0):開關、模式、目標響度;改了就套用並記到這個頻道
+let lv = null, lvBusy = false, lvNext = null, lvNote = '', lvPage = '';   // lvPage:網頁裡直接調整時的狀態(v2.6.0),空白 = 擷取分頁
+function lvShow(r) {
+  if (!r || !r.ok) { $('lvMsg').textContent = (r && r.error) || '固定音量無法使用'; $('lvMsg').style.color = '#e57373'; if (lv) lvDraw(); return; }
+  lv = r.level;
+  const PAGE = { wait: ';影片播放後套用', short: ';一分鐘以內的短影音不套用' };
+  lvPage = r.page || '';
+  lvNote = (r.from === 'all' ? '「所有網頁」的設定' : r.chan ? `記在頻道:${r.chan}` : r.from === 'site' ? `記在網站:${r.host}` : '讀不到頻道,只用在這個分頁') + (lv.on && PAGE[lvPage] || '');
+  $('lvMsg').style.color = r.error ? '#e57373' : '#888';
+  $('lvMsg').title = lvNote;
+  $('lvMsg').textContent = r.error ? '這個頻道有開固定音量,但無法套用:' + r.error : lvNote;
+  lvDraw();
+}
+function lvDraw() {
+  $('lvOn').textContent = lv.on ? '✔ 已開啟(點一下關閉)' : '未開啟(點一下開啟)';
+  $('lvOn').style.background = lv.on ? '#1565c0' : '';
+  $('lvRow').style.display = lv.on ? '' : 'none';
+  $('lvMode').value = lv.mode; $('lvT').value = lv.target;
+}
+async function lvSend(o) {
+  if (!lv) return;
+  const old = lv;
+  lvNext = lv = { ...lv, ...o }; lvDraw();
+  if (lvBusy) return;
+  lvBusy = true;
+  while (lvNext) {
+    const x = lvNext; lvNext = null;
+    const r = await chrome.runtime.sendMessage({ type: 'levelSet', tabId: tab.id, level: x }).catch(e => ({ ok: false, error: e.message }));
+    if (!r || !r.ok) { lvNext = null; lv = old; }
+    if (!lvNext) lvShow(r);
+  }
+  lvBusy = false;
+}
+$('lvOn').onclick = () => lvSend({ on: !lv?.on });
+$('lvMode').onchange = e => lvSend({ mode: e.target.value });
+$('lvT').onchange = e => lvSend({ target: Math.max(-30, Math.min(-10, Math.round(Number(e.target.value)) || -18)) });
+$('lvSet').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('options.html#volume') });
+// 目前的響度與調整幅度(只在選單開著時)
+setInterval(async () => {
+  if (!lv || !lv.on || lvBusy) return;
+  const m = await chrome.runtime.sendMessage(lvPage ? { type: 'levelInfo', tabId: tab.id } : { target: 'offscreen', type: 'meter', tabId: tab.id }).catch(() => null);
+  if (!m || m.lufs == null || !lv.on || $('lvMsg').style.color === 'rgb(229, 115, 115)') return;
+  $('lvMsg').textContent = `${m.lufs < -60 ? '沒有聲音' : `原本 ${m.lufs.toFixed(0)}`},${m.gain < 0 ? '壓低' : '放大'} ${Math.abs(m.gain).toFixed(0)} dB・${lvNote.split(';')[0]}`;
+}, 500);
 // 刻度 0、100…600,點一下直接跳過去
 for (let p = 0; p <= 600; p += 100) {
   const t = document.createElement('span');

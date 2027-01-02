@@ -101,15 +101,16 @@ async function onFinal(m) {
   if (tabId == null) return;
   const set = await lcLoad();
   const entry = { id: m.id, t: Date.now(), start: m.start, end: m.end, text: m.text, lang: m.lang, tr: null, sep: !!m.sep };
+  if (m.music) entry.music = true;   // 唱歌 / 背景音樂段落:歌詞不做前後文修正(v2.5.0)
   await histUpdate(tabId, h => h.push(entry));
   // 停止字幕後才送到的最後一句:只記進紀錄(側邊面板),不送到網頁,避免懸浮框在沒開字幕時又跳出來
   const live = state.status === 'running' || state.status === 'connecting';
   const send = live ? broadcast : (msg => chrome.runtime.sendMessage(msg).catch(() => {}));
   send({ type: 'entry', entry });
-  const frag = { id: m.id, text: m.text, lang: m.lang, start: m.start, end: m.end, clip: m.clip, music: !!m.music, sep: !!m.sep };
+  const frag = { id: m.id, text: m.text, lang: m.lang, start: m.start, end: m.end, clip: m.clip, music: !!m.music, sep: !!m.sep, whole: !!m.whole };
   // 斷句(v1.18.0):先顯示原文,等一下看下一段是不是同一句,合併後再校正、翻譯
   if (set.segMode === 'rule' || set.segMode === 'ai') return segPush(frag, tabId, set, send);
-  segChain = segChain.then(() => processGroup(tabId, [frag], set, send)).catch(() => {});
+  segChain = segChain.then(() => runGroup(tabId, [frag], set, send)).catch(() => {});
 }
 
 // ---------- 斷句與校正(v1.18.0) ----------
@@ -144,7 +145,8 @@ function segPush(frag, tabId, set, send) {
   clearTimeout(segQ.timer);
   const all = joinText(segQ.frags.map(f => f.text), frag.lang);
   // 句子講完了、或累積太長(連續講個不停),馬上處理;否則等下一段最多 segWait 秒
-  if (sentenceDone(frag.text, frag.lang) || segQ.frags.length >= 4 || [...all].length >= 120) return segFlush();
+  // whole:精準優先時字幕服務已經等過、整句辨識好了,不用再等(v2.4.0)
+  if (frag.whole || sentenceDone(frag.text, frag.lang) || segQ.frags.length >= 4 || [...all].length >= 120) return segFlush();
   segQ.timer = setTimeout(segFlush, Math.max(0.3, Number(set.segWait) || 1.5) * 1000);
 }
 
@@ -153,7 +155,7 @@ function segFlush() {
   const frags = segQ.frags.splice(0);
   if (!frags.length) return;
   const tabId = segQ.tabId, send = segQ.send;
-  segChain = segChain.then(async () => processGroup(tabId, frags, await lcLoad(), send)).catch(() => {});
+  segChain = segChain.then(async () => runGroup(tabId, frags, await lcLoad(), send)).catch(() => {});
 }
 
 // 某一步要用的連線:本機 AI 可另填位址,模型空白 = 跟翻譯設定相同
@@ -316,6 +318,12 @@ function pureNotice() {
   if (Date.now() - pureNoticeAt < 600000) return;   // 10 分鐘提示一次
   pureNoticeAt = Date.now();
   broadcast({ type: 'notice', text: '斷句 / 校正選到純翻譯模型,已改用規則斷句、不校正;請在設定頁替斷句 / 校正選通用模型' });
+}
+
+let procBusy = 0;   // 斷句 / 校正 / 翻譯處理中的句數;修正歷史紀錄要等它們做完(v2.5.0)
+async function runGroup(tabId, ...a) {
+  procBusy++;
+  try { await processGroup(tabId, ...a); } finally { procBusy--; rvKick(tabId).catch(() => {}); }
 }
 
 async function processGroup(tabId, frags, set, send) {
